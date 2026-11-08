@@ -159,7 +159,7 @@ features = ["test"]
 # bare "pytest" run stays quick and quiet, and so that a run of another
 # test directory does not overwrite the unit-test report
 test = [
-    "- check", # TODO(nic): remove leading `-` and make this enforcing rather than advisory
+    "check",
     """
     pytest --cov --no-cov-on-fail --cov-report=term-missing \
     --cov-report=html {args:src/aiko_services/tests/unit} \
