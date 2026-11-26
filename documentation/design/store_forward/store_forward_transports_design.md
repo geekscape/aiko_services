@@ -78,7 +78,7 @@ Limits of this design:
 - It does not change the segment format, the segment names or the reader and writer
   elements. `WriteStoreForward`, `ReadStoreForward` and `CommitStoreForward` stay as they are.
 - It does not carry remote Streams or remote PipelineElements over StoreForward. That is
-  deferred amendment DA-6 (ADR-029, proposed).
+  deferred amendment DA-6 (ADR-029).
 - It does not design the complex and hierarchical data structures of goal 4. Those come later.
 
 **Compatibility with applications of today (a requirement).** StoreForward is in use today
@@ -393,7 +393,7 @@ direction of a link has its own policy.
 | `none` | Nothing after the transfer. See `queue_size = 0` | Nothing after the commit | At-most-once when `queue_size = 0` | Live data whose loss is acceptable |
 
 In the first three modes the sender keeps a file until the receiver has verified it. That is
-the custody rule of P13 (ADR-029, proposed) and it is not an option.
+the custody rule of P13 (ADR-029) and it is not an option.
 
 **When neither end can store: `queue_size = 0`.** The outbox holds nothing. A segment goes to
 the peer at once if the link is up. If the link is down, the overflow policy of section 6.2
@@ -766,8 +766,7 @@ The MVP gate runs with arrangement A of section 4.4: one MQTT server, which both
 and an edge end that opens outbound connections only. It also runs with arrangement B.
 Arrangement C is in the gate after the MVP.
 
-No document claims that StoreForward is robust beyond what the last gate showed (P13,
-proposed).
+No document claims that StoreForward is robust beyond what the last gate showed (P13).
 
 ## 11. Telemetry, logs and the Dashboard plug-in
 
@@ -817,7 +816,7 @@ ships with the package:
 ```
 
 The MVP page is this page with the items marked "yes". A Dashboard needs an MQTT server that
-it can reach, so the page is for a host that has a local MQTT server (P13, proposed: local
+it can reach, so the page is for a host that has a local MQTT server (P13: local
 servers are for visibility).
 
 ## 12. Security
@@ -860,7 +859,7 @@ the registry when it is written, so the table uses letters.
 
 | Item | Change | When | State |
 |------|--------|------|-------|
-| ADR-029 and P13 | Exists on the branch `ai_/edge-links-store-forward-principle`. This design depends on it. One sentence to add: an MQTT server at a remote place is permitted as a StoreForward transport, because custody stays on disk at the edge | Before the MVP | Committed, not merged |
+| ADR-029 and P13 | Merged as PR 166. This design depends on it. One sentence to add: an MQTT server at a remote place is permitted as a StoreForward transport, because custody stays on disk at the edge | Before the MVP | Merged. The sentence is to write |
 | ADR-A | The StoreForward link protocol: seven steps, the same SPI, sequences and states on every transport, the conformance suite as the proof | Before the MVP code | To write |
 | ADR-B | Bulk data over MQTT for StoreForward: a separate link Connection, a `data` topic, a chunk bound and a window. Amends the statement in `concepts/store_forward.md` and the draft of CP-F | Before the MVP code | To write |
 | ADR-C | Named MQTT Connections and `AIKO_MQTT_URL`. Touches P5 (discovery), `concepts/connection.md` and the specification of the Connection state | After the MVP | To write |

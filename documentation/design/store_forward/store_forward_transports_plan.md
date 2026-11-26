@@ -173,7 +173,7 @@ Design 14 holds the full table. This is the order of the work.
 
 | When | Item | State on 2026-11-26 |
 |------|------|---------------------|
-| Before X1 | ADR-029 and P13 merged | Committed on `ai_/edge-links-store-forward-principle`, not merged |
+| Before X1 | ADR-029 and P13 merged | Done: merged as PR 166 |
 | X1 | ADR-A, the link protocol | To write |
 | X1 | ADR-B, bulk data over MQTT for StoreForward. Amends `concepts/store_forward.md` and the draft of CP-F | To write |
 | X1 | One sentence added to P13: a remote MQTT server is permitted as a StoreForward transport | To write, with ADR-B |
