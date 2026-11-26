@@ -144,6 +144,10 @@ The HTTP transport also has a **server** role and an **edge** role. Those roles 
 opens the connection. They are a property of that transport only. With MQTT, each end is a
 client of an MQTT server, and the two ends are equal.
 
+"Equal" is about the protocol only. It does not say where the MQTT server is. Section 4.4
+gives the server arrangements. The MVP must support one MQTT server in the cloud, which both
+senders use.
+
 ### 4.2 The seven steps
 
 This is the sequence for one segment. It is the same on every transport.
@@ -226,6 +230,28 @@ Changes to the HTTP transport, all after the MVP: the envelope fields of section
 Each end connects to one MQTT server, the **link server**. The link server can be at one end
 of the link or at a third place. The link uses its own MQTT Connection (section 9.2). It does
 not use the Connection that the process has to its local MQTT server.
+
+**MQTT server arrangements.** Each end has its own `--link_url`. So the design does not fix
+where the MQTT servers are. Three arrangements are supported:
+
+| Arrangement | MQTT servers | How the link works | When |
+|-------------|--------------|--------------------|------|
+| A. One server in the cloud | One, in the cloud. None at the edge | Both ends are clients of the cloud server. The cloud sender and the edge sender both publish to it. The edge end opens one outbound connection, so an edge firewall needs no inbound rule | **MVP, necessary** |
+| B. A server in the cloud and a server at the edge, not joined | Two | The link is as in A: both ends use the cloud server for the link. The edge server is for the edge only: its Registrar, its Dashboard and its local Services. The edge process has two Connections, one to each server | MVP. The two Connections are independent (section 9.2) |
+| C. A server in the cloud and a server at the edge, joined by a bridge | Two, with the link topic root bridged in both directions at QoS 1 | Each end is a client of its own local server. The bridge between the servers carries the link topics across the WAN | The design supports it. It is tested after the MVP |
+
+Rules that make all three work:
+
+- The edge end opens connections outward only. A firewall at the edge must let one
+  outbound TCP port through. `wss://` on port 443 is the choice where only web traffic is permitted
+  (section 9.4).
+- The edge does its work when the cloud server cannot be reached. Segments wait in the outbox
+  (P13).
+- The link protocol does not depend on what an MQTT server or a bridge keeps. Offsets, ids and
+  the sha256 make the transfer safe from end to end.
+- In arrangement C a bridge can fail while each end stays connected to its own server. Then no
+  last will arrives. The third link rule below finds that failure: an answer from the peer in
+  the last `link_timeout` seconds.
 
 **Topics.** A link has an identifier, `link_id`, that is one token. Each end has an end name,
 which is one token from the configuration, for example `edge` and `center`. All topics of a
@@ -734,6 +760,10 @@ A run records its random seed, so that a failure can be made again.
 | MVP | Unit tests. The conformance suite on both transports. The network, process and MQTT monkeys for one hour with no invariant failure |
 | After the MVP | All monkeys. A run of 24 hours. A run across a real WAN link. Runs on Linux, macOS and Windows |
 
+The MVP gate runs with arrangement A of section 4.4: one MQTT server, which both senders use,
+and an edge end that opens outbound connections only. It also runs with arrangement B.
+Arrangement C is in the gate after the MVP.
+
 No document claims that StoreForward is robust beyond what the last gate showed (P13,
 proposed).
 
@@ -852,7 +882,7 @@ move there (open question Q2).
 |---|----------|----------|
 | Q1 | Rename the seam from `StoreForwardMessage` to `StoreForwardTransport`? | Keep the class name. Say "transport" in documents |
 | Q2 | Where do this design and its plan live? | `documentation/design/store_forward/` until the lead assigns constitution numbers |
-| Q3 | Where is the link MQTT server in the first deployment: at the center, with each edge as a client? | Yes. It is the MQTT server that the deployment has already |
+| Q3 | Where is the link MQTT server in the first deployment? | Answered by the lead, 2026-11-26: one MQTT server in the cloud, which both senders use, is necessary in the MVP. A server at each place is also supported (section 4.4) |
 | Q4 | Is a `mqtt://` DataScheme for elements wanted in this work? | Later. `AIKO_MQTT_URL` and `--link_url` first |
 | Q5 | One center Actor for each link (as today), or one for many links? | One for each link in the MVP. Many links later, with a wildcard subscription |
 | Q6 | The default chunk size for MQTT? | 64 KiB, the same as HTTP, with a parameter |

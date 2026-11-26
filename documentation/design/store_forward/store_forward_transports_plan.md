@@ -110,7 +110,7 @@ other. This is true in both directions, with an MQTT server restart during the t
 | X4.3 | The network monkey: a TCP proxy in Python | Design 10.2 |
 | X4.4 | The process monkey and the MQTT monkey | Design 10.2 |
 | X4.5 | The invariant checker and the random seed record | Design 10.3 |
-| X4.6 | A chaos run of one hour on each transport. Each defect found gets a test and a correction | Gate 1 of design 10.4 |
+| X4.6 | The MQTT runs use arrangement A of design 4.4 (one MQTT server for both senders, the edge end outbound only) and arrangement B. A chaos run of one hour on each transport. Each defect found gets a test and a correction | Gate 1 of design 10.4 |
 | X4.7 | A chaos section in `constitution/e_06_TestingStrategy.md` | Section 5 |
 
 **Leaves the phase when:** gate 1 passes on both transports, twice in a row, with different
@@ -156,7 +156,7 @@ register names one.
 | X10 | Order policy (class, then `time`, `fifo`, `lifo`, `size`) and schedules (`window`, `rate`, `not_before`), with the state `held` | 6.3, 6.4 | ADR-D |
 | X11 | Envelope version 1: `media_type`, `encoding`, `expires_utc`. Compression in the transport. `capabilities()` in the SPI. The seam composed as an Interface | 5, 6.5, 7.1, 7.2 | ADR-A amendment |
 | X12 | Function calls in both directions: `send_call`, the allow-list, idempotency, `invoke_at`, attachments. Parameter changes and software updates as uses | 7.3, 7.4 | ADR-E |
-| X13 | Chaos gate 2: all monkeys, 24 hours, a real WAN link, Linux, macOS and Windows. The full plug-in page. Share state carried to a remote Dashboard. The six diagrams made again from the code | 10.4, 11 | — |
+| X13 | Chaos gate 2: arrangement C of design 4.4 (two MQTT servers joined by a bridge), all monkeys, 24 hours, a real WAN link, Linux, macOS and Windows. The full plug-in page. Share state carried to a remote Dashboard. The six diagrams made again from the code | 10.4, 11 | — |
 
 Later than Phase X, and not planned here:
 
