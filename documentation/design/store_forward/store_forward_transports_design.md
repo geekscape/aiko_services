@@ -743,8 +743,8 @@ by size. An edge host with no local MQTT server has no other record of a failure
 
 **A status command.** `aiko_store_forward status --outbox DIR` prints the queue and the last
 state. It reads a small status file, `.store_forward_status.json` in the outbox, that the
-Actor writes at every scan. The outbox watcher ignores names that start with a dot. It works with no
-MQTT server and no Dashboard.
+Actor writes at every scan. The outbox watcher ignores names that start with a dot. The command
+works with no MQTT server and no Dashboard.
 
 **The Dashboard plug-in.** A page for the protocol of the Actor, in a plug-in module that
 ships with the package:
