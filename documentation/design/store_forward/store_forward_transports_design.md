@@ -513,8 +513,9 @@ not know.
 | `created_utc` | When the sender made the segment | The file time |
 | `not_before` | Section 6.4 | none |
 | `expires_utc` | After this time, each end discards the segment and counts it | none |
+| `target` | Section 7.3, for `kind` `call`: the Service that gets the call | necessary for a call |
 | `invoke_at` | Section 7.3, for `kind` `call` | none |
-| `attachments` | Section 7.2, for `kind` `call` | none |
+| `attachments` | Section 7.3, for `kind` `call` | none |
 
 ### 7.2 Data of many kinds
 
@@ -531,12 +532,13 @@ and one small segment that lists them. This design does not go further.
 A function call is a segment of `kind` `call`. Its content is one S-expression:
 
 ```
- (call TARGET (function argument ...))
+ (call FUNCTION_NAME FUNCTION_ARGUMENT_1 ...)
 ```
 
-`TARGET` names a Service at the receiver by name, protocol and tags, in the form of a
-`ServiceFilter` (P5). The receiver Actor discovers the Service and publishes the function
-call to its `in` topic. Because the call is a segment, it survives a link failure and a
+The target of the call is not in the S-expression. It is the envelope field `target`
+(section 7.1). `target` names a Service at the receiver by name, protocol and tags, in the
+form of a `ServiceFilter` (P5). The receiver Actor discovers the Service and publishes
+`(FUNCTION_NAME FUNCTION_ARGUMENT_1 ...)` to its `in` topic. Because the call is a segment, it survives a link failure and a
 restart at each end.
 
 Rules:
