@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1120 792" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="store-forward-current-store-layout-title store-forward-current-store-layout-desc">
+<title id="store-forward-current-store-layout-title">StoreForward current design: file-system layout of the Store</title>
+<desc id="store-forward-current-store-layout-desc">The directories and files of the StoreForward Store on the edge host and on the server host, with the six steps in the life of one segment from the writer to the reader.</desc>
+<defs><style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;display=swap');</style><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker><marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker><marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker><marker id="arrow-soft" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#7a8399"/></marker></defs>
+<rect width="1120" height="792" fill="#f5f5f5"/>
+<rect x="16" y="108" width="528" height="500" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="28" y="102" width="65" height="12" rx="2" fill="#f5f5f5"/>
+<text x="34" y="111" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">EDGE HOST</text>
+<rect x="576" y="108" width="528" height="500" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="588" y="102" width="77" height="12" rx="2" fill="#f5f5f5"/>
+<text x="594" y="111" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">SERVER HOST</text>
+<path d="M 64,170 V 180 H 75" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<path d="M 64,234 V 244 H 75" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<path d="M 64,274 V 284 H 75" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<path d="M 64,326 V 336 H 75" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<path d="M 88,350 V 360 H 99" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<path d="M 640,170 V 180 H 651" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<path d="M 640,210 V 220 H 651" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<path d="M 640,286 V 296 H 651" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<path d="M 640,378 V 388 H 651" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<path d="M 640,418 V 428 H 651" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<path d="M 640,458 V 468 H 651" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<path d="M 640,498 V 508 H 651" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+<rect x="16" y="628" width="336" height="92" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="28" y="622" width="136" height="12" rx="2" fill="#f5f5f5"/>
+<text x="34" y="631" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">SEGMENT NAME AND SIZE</text>
+<rect x="368" y="628" width="368" height="92" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="380" y="622" width="160" height="12" rx="2" fill="#f5f5f5"/>
+<text x="386" y="631" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">TEXT SEGMENT (TEXT CODEC)</text>
+<rect x="752" y="628" width="352" height="92" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="764" y="622" width="89" height="12" rx="2" fill="#f5f5f5"/>
+<text x="770" y="631" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">DURABLE STATE</text>
+<path d="M 336,284 H 552 Q 560,284 560,276 V 188 Q 560,180 568,180 H 598" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<rect x="338" y="267" width="203" height="12" rx="2" fill="#f5f5f5"/>
+<text x="440" y="276" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">HTTP upload, resumable, 64 KiB chunks</text>
+
+<text x="32" y="36" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">AIKO SERVICES · STOREFORWARD · CURRENT DESIGN (V0, HTTP) · STORE LAYOUT</text>
+<text x="32" y="66" fill="#2d3142" font-size="28" font-family="'Instrument Serif', serif" text-anchor="start">The Store: where one segment is at each step</text>
+<text x="32" y="86" fill="#4f5d75" font-size="12" font-family="'Geist', sans-serif" text-anchor="start">Directories are the durable state. The numbers follow one segment from the writer Pipeline on the edge host to the reader Pipeline on the server host.</text>
+<text x="56" y="144" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">&lt;state_directory&gt;/</text>
+<text x="56" y="158" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">parameter of the writer element</text>
+<text x="80" y="184" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="500">store_forward_write_&lt;writer&gt;.json</text>
+<text x="80" y="198" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">epoch and last sequence of the writer</text>
+<text x="56" y="224" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">outbox/</text>
+<text x="80" y="248" fill="#7a8399" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="500">.&lt;name&gt;</text>
+<circle cx="40" cy="244" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="40" y="247" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">1</text>
+<text x="80" y="262" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">temporary file while the writer writes, then fsync</text>
+<text x="80" y="288" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="500">&lt;writer&gt;_&lt;UTC µs&gt;_&lt;sequence&gt;&lt;ext&gt;</text>
+<circle cx="40" cy="284" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="40" y="287" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">2</text>
+<text x="80" y="302" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">renamed when complete. The watcher sends it when its size is stable</text>
+<text x="80" y="314" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">e.g host3_2026-11-23_01-02-03-413882_000017.csv.gz</text>
+<text x="80" y="340" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">.sent/</text>
+<text x="104" y="364" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="500">&lt;name&gt;</text>
+<circle cx="40" cy="360" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="40" y="363" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">4</text>
+<text x="104" y="378" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">delivered: the server verified the sha256 (state done)</text>
+<text x="104" y="390" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">removed after --sent_max_age (0 keeps every one)</text>
+<text x="56" y="416" fill="#7a8399" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">inbox/</text>
+<text x="56" y="430" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">download direction: complete segments from the server</text>
+<text x="56" y="456" fill="#7a8399" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">&lt;partial_directory&gt;/</text>
+<text x="56" y="470" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">download direction: parts. The default is inbox/.partial/</text>
+<text x="632" y="144" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">&lt;partial_directory&gt;/</text>
+<text x="632" y="158" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">the default is inbox/.partial/</text>
+<text x="656" y="184" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="500">&lt;id&gt;.part</text>
+<circle cx="616" cy="180" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="616" y="183" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">3</text>
+<text x="656" y="198" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">bytes received so far. A restart resumes from its size</text>
+<text x="656" y="224" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="500">&lt;id&gt;.meta</text>
+<text x="656" y="238" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">{name, size, sha256}</text>
+<text x="656" y="250" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">both are removed after --partial_max_age (86400 s)</text>
+<text x="632" y="276" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">inbox/</text>
+<text x="656" y="300" fill="#eb6c36" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="500">&lt;name&gt;</text>
+<circle cx="616" cy="296" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="616" y="299" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">4</text>
+<text x="656" y="314" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">complete and sha256 verified, moved with os.replace</text>
+<text x="656" y="326" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">(copy, fsync, rename when on another file system)</text>
+<text x="632" y="352" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">&lt;work_directory&gt;/</text>
+<text x="632" y="366" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">parameter of the reader element</text>
+<text x="656" y="392" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="500">processing/&lt;name&gt;</text>
+<circle cx="616" cy="388" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="616" y="391" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">5</text>
+<text x="656" y="406" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">claimed by ReadStoreForward: one at a time, in sequence order</text>
+<text x="656" y="432" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="500">done/&lt;name&gt;</text>
+<circle cx="616" cy="428" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="616" y="431" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">6</text>
+<text x="656" y="446" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">moved by CommitStoreForward. Removed after done_max_age (30 days)</text>
+<text x="656" y="472" fill="#7a8399" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="500">rejected/&lt;name&gt;</text>
+<text x="656" y="486" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">not committed after max_attempts (3)</text>
+<text x="656" y="512" fill="#2d3142" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="500">store_forward_read.json</text>
+<text x="656" y="526" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">last sequence applied, for each writer and epoch</text>
+<text x="632" y="552" fill="#7a8399" font-size="12" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">outbox/ and outbox/.sent/</text>
+<text x="632" y="566" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">download direction, as on the edge host</text>
+<circle cx="560" cy="232.0" r="8" fill="#f5f5f5" stroke="#2e5aa8" stroke-width="1"/>
+<text x="560" y="235.0" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">3</text>
+<text x="32" y="652" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">Name rule: [A-Za-z0-9_-][A-Za-z0-9._-]{0,127}</text>
+<text x="32" y="668" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">A name is a file name: no path, no spaces.</text>
+<text x="32" y="684" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">Size limit: 64 MiB for each segment.</text>
+<text x="32" y="700" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">Segment id: 8 to 32 hexadecimal characters.</text>
+<text x="384" y="652" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">First line: #store_forward_text:0 {json}</text>
+<text x="384" y="668" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">json: writer, epoch, sequence, created_utc, fields</text>
+<text x="384" y="684" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">Then the text, verbatim. gzip is an option (.gz).</text>
+<text x="384" y="700" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">The reader orders segments by (writer, epoch), sequence.</text>
+<text x="768" y="652" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">Directories are the durable state.</text>
+<text x="768" y="668" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">In memory only (lost at restart): offers,</text>
+<text x="768" y="684" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">the /out cursor, pending acknowledgments.</text>
+<text x="768" y="700" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="start">The retry rules cover what a restart loses.</text>
+<text x="32" y="744" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">LEGEND</text>
+<circle cx="104" cy="741" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="104" y="744" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">n</text>
+<text x="120" y="744" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">step in the life of one segment</text>
+<path d="M 304,741 H 336" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<text x="344" y="744" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">bytes cross the link</text>
+<text x="480" y="744" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">grey name: the other direction, or a temporary or failure place</text>
+<line x1="32" y1="758" x2="1088" y2="758" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<text x="32" y="772" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.06em">Aiko Services StoreForward — current design (v0, HTTP), master 44612a7, 2026-11-26</text>
+</svg>

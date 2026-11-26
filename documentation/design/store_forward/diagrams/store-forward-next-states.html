@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StoreForward next design: states of a segment, the link and the link Connection</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #f5f5f5; color: #2d3142; font-family: 'Geist', system-ui, sans-serif;
+           display: flex; justify-content: center; padding: 2rem; }
+    .frame { width: 100%; max-width: 1400px; }
+    svg { width: 100%; height: auto; display: block; }
+    @page { size: A4 landscape; margin: 0; }
+    @media print {
+      body { padding: 0; }
+      .frame { max-width: none; }
+      svg { width: 297mm; height: 210mm; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+<svg viewBox="0 0 1120 792" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="store-forward-next-states-title store-forward-next-states-desc">
+<title id="store-forward-next-states-title">StoreForward next design: states of a segment, the link and the link Connection</title>
+<desc id="store-forward-next-states-desc">State machines of the next StoreForward design: the sender and receiver states of a segment with the states added after the MVP, the link state rule for MQTT, and the states of the link MQTT Connection.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker><marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker><marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker><marker id="arrow-soft" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#7a8399"/></marker></defs>
+<rect width="1120" height="792" fill="#f5f5f5"/>
+<rect x="16" y="104" width="1088" height="312" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="28" y="98" width="243" height="12" rx="2" fill="#f5f5f5"/>
+<text x="34" y="107" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">SENDER · SHARE ITEM store_forwards.&lt;id&gt;</text>
+<line x1="32" y1="344" x2="1088" y2="344" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+<rect x="16" y="432" width="584" height="180" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="28" y="426" width="219" height="12" rx="2" fill="#f5f5f5"/>
+<text x="34" y="435" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">RECEIVER · SHARE ITEM received.&lt;id&gt;</text>
+<rect x="616" y="432" width="488" height="180" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="628" y="426" width="142" height="12" rx="2" fill="#f5f5f5"/>
+<text x="634" y="435" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">LINK · SHARE ITEM link</text>
+<rect x="16" y="628" width="1088" height="104" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="28" y="622" width="740" height="12" rx="2" fill="#f5f5f5"/>
+<text x="34" y="631" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">LINK CONNECTION · LinkConnectionMQTT · NEW IN THE MVP · QoS 1 · PERSISTENT SESSION · KEEP-ALIVE 30 S · CONNECT TIMEOUT 15 S</text>
+<path d="M 188,170 H 211" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 336,170 H 359" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 484,170 H 507" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 632,170 H 655" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 780,170 H 803" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 928,170 H 951" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 46,170 H 63" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 40,164 V 128 Q 40,120 48,120 H 1084 Q 1092,120 1092,128 V 260 Q 1092,268 1084,268 H 1077" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+<path d="M 274.0,192 V 216" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 422.0,192 V 216" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 570.0,192 V 216" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 718.0,192 V 216" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 274.0,216 H 760" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 544,216 V 239" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 760,216 V 239" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 110,192 V 239" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<path d="M 142,240 V 193" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<path d="M 188,268 H 211" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<path d="M 544,296 V 304 Q 544,312 536,312 H 48 Q 40,312 40,304 V 177" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 188,382 H 211" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 336,382 H 359" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 780,382 H 803" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 928,382 H 951" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 484,382 H 655" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+<path d="M 132,474 H 211" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 340,474 H 475" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 80,496 V 543" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 228,496 V 543" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 276,496 V 543" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 324,496 V 512 Q 324,520 332,520 H 408 Q 416,520 416,528 V 543" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<path d="M 528,496 V 543" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+<path d="M 744,466 H 975" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 976,482 H 745" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 152,674 H 231" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 344,674 H 423" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 536,674 H 615" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 288,656 V 652 Q 288,644 296,644 H 876 Q 884,644 884,652 V 655" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+<path d="M 672,692 V 700 Q 672,708 664,708 H 104 Q 96,708 96,700 V 693" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="48" y="127" width="124" height="12" rx="2" fill="#f5f5f5"/>
+<text x="52" y="136" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.06em">(send_segment ID NAME)</text>
+<rect x="525" y="114" width="151" height="12" rx="2" fill="#f5f5f5"/>
+<text x="600" y="123" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">invalid request: not queued</text>
+<rect x="548" y="222" width="103" height="12" rx="2" fill="#f5f5f5"/>
+<text x="552" y="231" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.06em">failure or timeout</text>
+<rect x="764" y="222" width="66" height="12" rx="2" fill="#f5f5f5"/>
+<text x="768" y="231" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.06em">(cancel ID)</text>
+<rect x="252" y="338" width="615" height="12" rx="2" fill="#f5f5f5"/>
+<text x="560" y="347" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">PULL TRANSPORT ONLY (HTTP): ONE END OFFERS, THE EDGE END FETCHES · AN OFFER NOT ACKNOWLEDGED IN 600 S IS MADE AGAIN</text>
+<rect x="526" y="363" width="87" height="12" rx="2" fill="#f5f5f5"/>
+<text x="570" y="372" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">edge polls /out</text>
+<rect x="86" y="515" width="61" height="12" rx="2" fill="#f5f5f5"/>
+<text x="90" y="524" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.06em">idle 120 s</text>
+<rect x="172" y="503" width="50" height="12" rx="2" fill="#f5f5f5"/>
+<text x="218" y="512" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">mismatch</text>
+<rect x="282" y="527" width="45" height="12" rx="2" fill="#f5f5f5"/>
+<text x="286" y="536" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.06em">refused</text>
+<rect x="368" y="503" width="103" height="12" rx="2" fill="#f5f5f5"/>
+<text x="372" y="512" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.06em">call not permitted</text>
+<rect x="466" y="515" width="56" height="12" rx="2" fill="#f5f5f5"/>
+<text x="518" y="524" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">kind call</text>
+<rect x="838" y="449" width="45" height="12" rx="2" fill="#f5f5f5"/>
+<text x="860" y="458" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">link_up</text>
+<rect x="832" y="490" width="56" height="12" rx="2" fill="#f5f5f5"/>
+<text x="860" y="499" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">link_down</text>
+<rect x="167" y="655" width="50" height="12" rx="2" fill="#f5f5f5"/>
+<text x="192" y="664" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">back-off</text>
+<rect x="354" y="655" width="61" height="12" rx="2" fill="#f5f5f5"/>
+<text x="384" y="664" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">CONNACK ok</text>
+<rect x="548" y="655" width="56" height="12" rx="2" fill="#f5f5f5"/>
+<text x="576" y="664" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SUBACK ok</text>
+<rect x="490" y="638" width="140" height="12" rx="2" fill="#f5f5f5"/>
+<text x="560" y="647" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">CONNACK or SUBACK refused</text>
+<rect x="64" y="148" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="64" y="148" width="124" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="126.0" y="168.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">queued</text>
+<text x="126.0" y="181.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">send_segment accepted</text>
+<rect x="212" y="148" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="212" y="148" width="124" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="274.0" y="168.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">hashing</text>
+<text x="274.0" y="181.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">sha256 of the file</text>
+<rect x="360" y="148" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="360" y="148" width="124" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="422.0" y="168.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">connecting</text>
+<text x="422.0" y="181.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">1 offer, 2 accept</text>
+<rect x="508" y="148" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="508" y="148" width="124" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="570.0" y="168.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">sending</text>
+<text x="570.0" y="181.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">3 chunk, 4 progress</text>
+<rect x="656" y="148" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="656" y="148" width="124" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="718.0" y="168.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">verifying</text>
+<text x="718.0" y="181.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">5 complete, 6 verified</text>
+<rect x="804" y="148" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="804" y="148" width="124" height="44" rx="6" fill="#fbe4d8" stroke="#eb6c36" stroke-width="1"/>
+<text x="866.0" y="168.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">done</text>
+<text x="866.0" y="181.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">receiver verified</text>
+<rect x="952" y="148" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="952" y="148" width="124" height="44" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<text x="1014.0" y="168.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">acked</text>
+<text x="1014.0" y="181.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">7 acknowledge arrived</text>
+<circle cx="40" cy="170" r="6" fill="#2d3142"/>
+<rect x="64" y="240" width="124" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="64" y="240" width="124" height="56" rx="6" fill="rgba(46,90,168,0.05)" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,3"/>
+<text x="126.0" y="260.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">held</text>
+<text x="126.0" y="273.0" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">waits for window,</text>
+<text x="126.0" y="284.0" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">rate or not_before</text>
+<rect x="212" y="240" width="192" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="212" y="240" width="192" height="56" rx="6" fill="rgba(46,90,168,0.05)" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,3"/>
+<text x="308.0" y="260.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">Removed by policy</text>
+<text x="308.0" y="273.0" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">dropped (queue policy)</text>
+<text x="308.0" y="284.0" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">expired (expires_utc passed)</text>
+<rect x="428" y="240" width="232" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="428" y="240" width="232" height="56" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="544.0" y="260.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">Failed, then sent again</text>
+<text x="544.0" y="273.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">failed_timeout · failed_sha256</text>
+<text x="544.0" y="284.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">failed_transport_&lt;detail&gt; · rejected_busy</text>
+<rect x="684" y="240" width="152" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="684" y="240" width="152" height="56" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="760.0" y="266.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">cancelled</text>
+<text x="760.0" y="279.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">the worker stops</text>
+<rect x="876" y="240" width="200" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="876" y="240" width="200" height="56" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="976.0" y="260.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">Rejected, no retry</text>
+<text x="976.0" y="273.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">rejected_path · rejected_missing</text>
+<text x="976.0" y="284.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">rejected_size · rejected_role</text>
+<rect x="64" y="360" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="64" y="360" width="124" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="70" y="365" width="41" height="11" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="90.66" y="373" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">OFFERER</text>
+<text x="126.0" y="386.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">hashing</text>
+<text x="126.0" y="399.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">sha256 of the file</text>
+<rect x="212" y="360" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="212" y="360" width="124" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="218" y="365" width="41" height="11" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="238.66" y="373" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">OFFERER</text>
+<text x="274.0" y="386.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">offered</text>
+<text x="274.0" y="399.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">fetch_segment on /out</text>
+<rect x="360" y="360" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="360" y="360" width="124" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="366" y="365" width="41" height="11" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="386.66" y="373" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">OFFERER</text>
+<text x="422.0" y="386.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">acked</text>
+<text x="422.0" y="399.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">the peer acknowledged</text>
+<rect x="656" y="360" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="656" y="360" width="124" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="662" y="365" width="27" height="11" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="675.52" y="373" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">EDGE</text>
+<text x="718.0" y="386.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">fetching</text>
+<text x="718.0" y="399.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">GET /data/&lt;id&gt;, Range</text>
+<rect x="804" y="360" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="804" y="360" width="124" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="810" y="365" width="27" height="11" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="823.52" y="373" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">EDGE</text>
+<text x="866.0" y="386.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">verifying</text>
+<text x="866.0" y="399.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">received.&lt;id&gt;</text>
+<rect x="952" y="360" width="124" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="952" y="360" width="124" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="958" y="365" width="27" height="11" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="971.52" y="373" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">EDGE</text>
+<text x="1014.0" y="386.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">done</text>
+<text x="1014.0" y="399.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">received.&lt;id&gt; ok</text>
+<rect x="28" y="452" width="104" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="28" y="452" width="104" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="80.0" y="472.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">receiving</text>
+<text x="80.0" y="485.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">the part grows</text>
+<rect x="212" y="452" width="128" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="212" y="452" width="128" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="276.0" y="472.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">verifying</text>
+<text x="276.0" y="485.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">sha256 of the part</text>
+<rect x="476" y="452" width="104" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="476" y="452" width="104" height="44" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<text x="528.0" y="472.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">ok</text>
+<text x="528.0" y="485.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">moved into inbox/</text>
+<rect x="28" y="544" width="104" height="36" rx="6" fill="#f5f5f5"/>
+<rect x="28" y="544" width="104" height="36" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="80.0" y="566.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">failed_timeout</text>
+<rect x="140" y="544" width="104" height="36" rx="6" fill="#f5f5f5"/>
+<rect x="140" y="544" width="104" height="36" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="192.0" y="566.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">failed_sha256</text>
+<rect x="252" y="544" width="104" height="36" rx="6" fill="#f5f5f5"/>
+<rect x="252" y="544" width="104" height="36" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="304.0" y="566.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">failed_store</text>
+<rect x="364" y="544" width="104" height="36" rx="6" fill="#f5f5f5"/>
+<rect x="364" y="544" width="104" height="36" rx="6" fill="rgba(46,90,168,0.05)" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,3"/>
+<text x="416.0" y="566.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">rejected_call</text>
+<rect x="476" y="544" width="104" height="36" rx="6" fill="#f5f5f5"/>
+<rect x="476" y="544" width="104" height="36" rx="6" fill="rgba(46,90,168,0.05)" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,3"/>
+<text x="528.0" y="566.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">invoked</text>
+<rect x="640" y="452" width="104" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="640" y="452" width="104" height="44" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="646" y="457" width="27" height="11" rx="2" fill="none" stroke="rgba(45,49,66,0.45)" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="659.52" y="465" fill="rgba(45,49,66,0.45)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LINK</text>
+<text x="692.0" y="484.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">down</text>
+<rect x="976" y="452" width="104" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="976" y="452" width="104" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="982" y="457" width="27" height="11" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="995.52" y="465" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LINK</text>
+<text x="1028.0" y="484.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">up</text>
+<rect x="40" y="656" width="112" height="36" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="656" width="112" height="36" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="96.0" y="678.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">disconnected</text>
+<rect x="232" y="656" width="112" height="36" rx="6" fill="#f5f5f5"/>
+<rect x="232" y="656" width="112" height="36" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="288.0" y="678.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">connecting</text>
+<rect x="424" y="656" width="112" height="36" rx="6" fill="#f5f5f5"/>
+<rect x="424" y="656" width="112" height="36" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="480.0" y="678.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">connected</text>
+<rect x="616" y="656" width="112" height="36" rx="6" fill="#f5f5f5"/>
+<rect x="616" y="656" width="112" height="36" rx="6" fill="#fbe4d8" stroke="#eb6c36" stroke-width="1"/>
+<text x="672.0" y="678.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">subscribed</text>
+<rect x="808" y="656" width="152" height="36" rx="6" fill="#f5f5f5"/>
+<rect x="808" y="656" width="152" height="36" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="884.0" y="672.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">refused_&lt;reason&gt;</text>
+<text x="884.0" y="685.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">back-off, then connect again</text>
+<rect x="984" y="656" width="104" height="36" rx="6" fill="#f5f5f5"/>
+<rect x="984" y="656" width="104" height="36" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="1036.0" y="672.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">stopped</text>
+<text x="1036.0" y="685.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">stop(), any state</text>
+<text x="32" y="36" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">AIKO SERVICES · STOREFORWARD · NEXT DESIGN (PROPOSAL) · STATES</text>
+<text x="32" y="66" fill="#2d3142" font-size="28" font-family="'Instrument Serif', serif" text-anchor="start">The states of a segment, the link and the link Connection</text>
+<text x="32" y="86" fill="#4f5d75" font-size="12" font-family="'Geist', sans-serif" text-anchor="start">The segment states of today stay, on every transport. The MVP adds no segment state. It adds the states of the link Connection.</text>
+<text x="866.0" y="206" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">reliable terminal state:</text>
+<text x="866.0" y="218" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">file moves to outbox/.sent/</text>
+<text x="1014.0" y="206" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">the acknowledgment arrived</text>
+<text x="1014.0" y="218" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">(at-most-once)</text>
+<text x="196" y="326" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">retry with a fresh id; back-off 60 s, doubling to 3600 s</text>
+<text x="560" y="326" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">failed_transport_&lt;detail&gt; replaces failed_http_&lt;status&gt; (the one name that changes in the MVP)</text>
+<text x="212" y="304" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start"></text>
+<text x="28" y="600" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">failed_timeout: the part stays for resume until --partial_max_age. failed_sha256, failed_store: the part is discarded.</text>
+<text x="640" y="522" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">MQTT[S]: the link is up when three things are true</text>
+<text x="640" y="534" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">1  the link Connection is connected (state subscribed, panel below)</text>
+<text x="640" y="546" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">2  the retained state of the peer is (present END UTC)</text>
+<text x="640" y="558" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">3  the peer answered in the last link_timeout seconds</text>
+<text x="640" y="570" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">Each end sends (present ...) again every link_timeout / 2. Last will: (absent END).</text>
+<text x="640" y="582" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">HTTP[S]: as today. Edge: each poll of /out. Server: down after link_timeout with no poll.</text>
+<text x="640" y="594" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">queue.alert (false, true): no change.</text>
+<text x="40" y="724" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">socket closed, or no packet for 1.5 keep-alive periods (dead link): close, back-off with jitter 1 s to 60 s, connect again</text>
+<text x="1088" y="722" fill="#2d3142" font-size="12" font-family="'Instrument Serif', serif" text-anchor="end" font-style="italic">The link is usable only in subscribed.</text>
+<text x="32" y="750" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">LEGEND</text>
+<rect x="96" y="741" width="20" height="12" rx="3" fill="#fbe4d8" stroke="#eb6c36" stroke-width="1"/>
+<text x="124" y="750" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">reliable or usable state</text>
+<rect x="264" y="741" width="20" height="12" rx="3" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="292" y="750" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">failure or exit state</text>
+<rect x="416" y="741" width="20" height="12" rx="3" fill="rgba(46,90,168,0.05)" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,3"/>
+<text x="444" y="750" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">after the MVP</text>
+<text x="536" y="750" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">The MVP adds no segment state. Reader states (inbox/, processing/, done/, rejected/): no change.</text>
+<line x1="32" y1="758" x2="1088" y2="758" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<text x="32" y="772" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.06em">Aiko Services StoreForward — next design (proposal), 2026-11-26</text>
+</svg>
+  </div>
+</body>
+</html>

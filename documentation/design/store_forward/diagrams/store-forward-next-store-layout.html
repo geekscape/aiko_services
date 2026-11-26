@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StoreForward next design: the store at each end and its policy</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #f5f5f5; color: #2d3142; font-family: 'Geist', system-ui, sans-serif;
+           display: flex; justify-content: center; padding: 2rem; }
+    .frame { width: 100%; max-width: 1400px; }
+    svg { width: 100%; height: auto; display: block; }
+    @page { size: A4 portrait; margin: 0; }
+    @media print {
+      body { padding: 0; }
+      .frame { max-width: none; }
+      svg { width: 210mm; height: 297mm; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+<svg viewBox="0 0 792 1120" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="store-forward-next-store-layout-title store-forward-next-store-layout-desc">
+<title id="store-forward-next-store-layout-title">StoreForward next design: the store at each end and its policy</title>
+<desc id="store-forward-next-store-layout-desc">File-system layout of the StoreForward store at the upstream and downstream ends of a link, which does not change for the MVP, with the store policies that come after the MVP: custody, queue bounds, transfer order, schedule and the version 1 envelope.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker><marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker><marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker><marker id="arrow-soft" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#7a8399"/></marker></defs>
+<rect width="792" height="1120" fill="#f5f5f5"/>
+<rect x="16" y="104" width="372" height="340" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="28" y="98" width="237" height="12" rx="2" fill="#f5f5f5"/>
+<text x="34" y="107" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">UPSTREAM END · THE SENDER OF A SEGMENT</text>
+<rect x="404" y="104" width="372" height="340" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="416" y="98" width="261" height="12" rx="2" fill="#f5f5f5"/>
+<text x="422" y="107" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">DOWNSTREAM END · THE RECEIVER OF A SEGMENT</text>
+<rect x="16" y="588" width="760" height="124" rx="8" fill="rgba(46,90,168,0.03)" stroke="#2e5aa8" stroke-width="0.8" stroke-dasharray="5,3"/>
+<rect x="28" y="582" width="296" height="12" rx="2" fill="#f5f5f5"/>
+<text x="34" y="591" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">CUSTODY · WHICH END KEEPS A SEGMENT (DESIGN 6.1)</text>
+<rect x="16" y="728" width="372" height="172" rx="8" fill="rgba(46,90,168,0.03)" stroke="#2e5aa8" stroke-width="0.8" stroke-dasharray="5,3"/>
+<rect x="28" y="722" width="225" height="12" rx="2" fill="#f5f5f5"/>
+<text x="34" y="731" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">QUEUE BOUNDS ON outbox/ (DESIGN 6.2)</text>
+<rect x="404" y="728" width="372" height="76" rx="8" fill="rgba(46,90,168,0.03)" stroke="#2e5aa8" stroke-width="0.8" stroke-dasharray="5,3"/>
+<rect x="416" y="722" width="172" height="12" rx="2" fill="#f5f5f5"/>
+<text x="422" y="731" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">TRANSFER ORDER (DESIGN 6.3)</text>
+<rect x="404" y="824" width="372" height="76" rx="8" fill="rgba(46,90,168,0.03)" stroke="#2e5aa8" stroke-width="0.8" stroke-dasharray="5,3"/>
+<rect x="416" y="818" width="255" height="12" rx="2" fill="#f5f5f5"/>
+<text x="422" y="827" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">SCHEDULE · SENDER STATE held (DESIGN 6.4)</text>
+<rect x="16" y="920" width="372" height="136" rx="8" fill="rgba(46,90,168,0.03)" stroke="#2e5aa8" stroke-width="0.8" stroke-dasharray="5,3"/>
+<rect x="28" y="914" width="349" height="12" rx="2" fill="#f5f5f5"/>
+<text x="34" y="923" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">ENVELOPE VERSION 1 · &lt;id&gt;.meta AND THE OFFER (DESIGN 7.1)</text>
+<rect x="404" y="920" width="372" height="136" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+<rect x="416" y="914" width="237" height="12" rx="2" fill="#f5f5f5"/>
+<text x="422" y="923" fill="rgba(45,49,66,0.55)" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">IN THE MVP · STATUS, LOG AND RETENTION</text>
+
+
+<rect x="16" y="456" width="760" height="44" rx="6" fill="#f5f5f5"/>
+<rect x="16" y="456" width="760" height="44" rx="6" fill="#fbe4d8" stroke="#eb6c36" stroke-width="1"/>
+<text x="396.0" y="476.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">MVP: no change to the layout</text>
+<text x="396.0" y="489.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">HTTP[S] or MQTT[S] moves the bytes. The directories, the file names and the life of a segment (1 to 6) stay as they are today.</text>
+<text x="32" y="36" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">AIKO SERVICES · STOREFORWARD · NEXT DESIGN (PROPOSAL) · STORE LAYOUT</text>
+<text x="32" y="66" fill="#2d3142" font-size="28" font-family="'Instrument Serif', serif" text-anchor="start">The store at each end, and the policy that governs it</text>
+<text x="32" y="86" fill="#4f5d75" font-size="12" font-family="'Geist', sans-serif" text-anchor="start">Directories are the durable state. The transport does not change them. Policy (after the MVP) says which end keeps what.</text>
+<text x="48" y="132" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">&lt;state_directory&gt;/</text>
+<text x="144.39999999999998" y="132" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">writer Pipeline</text>
+<text x="62" y="148" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">store_forward_write_&lt;writer&gt;.json</text>
+<text x="76" y="164" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">epoch and the last sequence written</text>
+<circle cx="36" cy="183" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="36" y="186" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">1</text>
+<text x="48" y="186" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">outbox/</text>
+<text x="91.6" y="186" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">the queue: not yet verified</text>
+<text x="62" y="202" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">.&lt;name&gt;</text>
+<text x="105.6" y="202" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">temporary, then renamed to &lt;name&gt;</text>
+<text x="62" y="218" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">&lt;writer&gt;_&lt;UTC µs&gt;_&lt;sequence&gt;&lt;ext&gt;</text>
+<text x="76" y="234" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">stays until the receiver has verified the sha256</text>
+<circle cx="36" cy="247" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="36" y="250" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">4</text>
+<text x="62" y="250" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">.sent/</text>
+<text x="100.8" y="250" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">delivered</text>
+<text x="76" y="266" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">removed after --sent_max_age</text>
+<text x="48" y="288" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">inbox/, partial directory</text>
+<text x="62" y="304" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">as at the downstream end, for the other direction</text>
+<text x="48" y="326" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">status file</text>
+<text x="110.8" y="326" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">NEW · written every scan</text>
+<text x="62" y="342" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">read by: aiko_store_forward status</text>
+<text x="48" y="358" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">--log_file FILE</text>
+<text x="130.0" y="358" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">NEW · optional, rotated by size</text>
+<text x="32" y="420" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">Name rule [A-Za-z0-9_-][A-Za-z0-9._-]{0,127} · size limit 64 MiB</text>
+<text x="32" y="432" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">Text segment header line: #store_forward_text:0 {json}</text>
+<circle cx="424" cy="129" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="424" y="132" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">2</text>
+<text x="436" y="132" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">partial directory</text>
+<text x="527.6" y="132" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">default inbox/.partial/</text>
+<text x="450" y="148" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">&lt;id&gt;.part</text>
+<text x="503.2" y="148" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">bytes so far: OFFSET, the resume point</text>
+<text x="450" y="164" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">&lt;id&gt;.meta</text>
+<text x="503.2" y="164" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">the envelope {name, size, sha256}</text>
+<text x="464" y="180" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">removed after --partial_max_age (86400 s)</text>
+<circle cx="424" cy="199" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="424" y="202" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">3</text>
+<text x="436" y="202" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">inbox/</text>
+<text x="474.8" y="202" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">complete, verified segments only</text>
+<text x="450" y="218" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">&lt;writer&gt;_&lt;UTC µs&gt;_&lt;sequence&gt;&lt;ext&gt;</text>
+<text x="436" y="240" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">&lt;work_directory&gt;/</text>
+<text x="527.6" y="240" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">reader Pipeline</text>
+<circle cx="424" cy="253" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="424" y="256" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">5</text>
+<text x="450" y="256" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">processing/</text>
+<text x="512.8" y="256" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">claimed, in sequence order</text>
+<text x="464" y="272" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">CommitStoreForward moves it on</text>
+<circle cx="424" cy="285" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="424" y="288" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">6</text>
+<text x="450" y="288" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">done/</text>
+<text x="484.0" y="288" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">committed · done_max_age (30 days)</text>
+<text x="450" y="304" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">rejected/</text>
+<text x="503.2" y="304" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">after max_attempts (3)</text>
+<text x="450" y="320" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">store_forward_read.json</text>
+<text x="464" y="336" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">last sequence applied, each writer and epoch</text>
+<text x="436" y="358" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">outbox/, outbox/.sent/</text>
+<text x="551.6" y="358" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">for the other direction</text>
+<text x="436" y="374" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">status file, --log_file</text>
+<text x="556.4" y="374" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">as at the upstream end</text>
+<text x="420" y="420" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">In memory only, lost at a restart: offers, the /out cursor,</text>
+<text x="420" y="432" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">pending acknowledgments. The retry rules cover the gaps.</text>
+<text x="32" y="518" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">LIFE OF ONE SEGMENT</text>
+<circle cx="40" cy="535" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="40" y="538" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">1</text>
+<text x="56" y="538" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">write, then rename into outbox/</text>
+<circle cx="288" cy="535" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="288" y="538" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">2</text>
+<text x="304" y="538" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">link protocol: bytes into &lt;id&gt;.part</text>
+<circle cx="536" cy="535" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="536" y="538" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">3</text>
+<text x="552" y="538" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">sha256 agrees: move into inbox/</text>
+<circle cx="40" cy="555" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="40" y="558" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">4</text>
+<text x="56" y="558" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">sender: move into outbox/.sent/</text>
+<circle cx="288" cy="555" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="288" y="558" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">5</text>
+<text x="304" y="558" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">reader claims the next sequence</text>
+<circle cx="536" cy="555" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="536" y="558" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">6</text>
+<text x="552" y="558" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">commit: move into done/</text>
+<text x="32" y="610" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">MODE</text>
+<text x="136" y="610" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">UPSTREAM (SENDER) KEEPS</text>
+<text x="368" y="610" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">DOWNSTREAM (RECEIVER) KEEPS</text>
+<text x="600" y="610" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">DELIVERY</text>
+<line x1="32" y1="618" x2="760" y2="618" stroke="rgba(46,90,168,0.20)" stroke-width="0.8"/>
+<text x="32" y="630" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">both (default)</text>
+<text x="136" y="630" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">outbox/ until verified, then .sent/</text>
+<text x="368" y="630" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">inbox/, then done/</text>
+<text x="600" y="630" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">at-least-once</text>
+<line x1="32" y1="636" x2="760" y2="636" stroke="rgba(46,90,168,0.20)" stroke-width="0.8"/>
+<text x="32" y="648" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">upstream</text>
+<text x="136" y="648" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">outbox/ until verified, then .sent/</text>
+<text x="368" y="648" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">inbox/ until the commit. No done/</text>
+<text x="600" y="648" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">at-least-once</text>
+<line x1="32" y1="654" x2="760" y2="654" stroke="rgba(46,90,168,0.20)" stroke-width="0.8"/>
+<text x="32" y="666" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">downstream</text>
+<text x="136" y="666" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">outbox/ until verified. No .sent/</text>
+<text x="368" y="666" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">inbox/, then done/</text>
+<text x="600" y="666" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">at-least-once</text>
+<line x1="32" y1="672" x2="760" y2="672" stroke="rgba(46,90,168,0.20)" stroke-width="0.8"/>
+<text x="32" y="684" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">none</text>
+<text x="136" y="684" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">nothing after the transfer</text>
+<text x="368" y="684" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">nothing after the commit</text>
+<text x="600" y="684" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">at-most-once if queue_size = 0</text>
+<text x="32" y="702" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">In the first three modes the sender keeps a file until the receiver has verified it. A part file exists during a transfer in every mode.</text>
+<text x="32" y="750" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">queue_size    number of segments</text>
+<text x="32" y="761" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">queue_bytes   total bytes</text>
+<text x="32" y="772" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">queue_age     age of the oldest segment, seconds</text>
+<text x="32" y="783" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">default: no limit, with queue.alert (as today)</text>
+<text x="32" y="805" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">overflow policy</text>
+<text x="32" y="816" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">drop_oldest   remove the oldest segments</text>
+<text x="32" y="827" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">drop_newest   refuse the new segment</text>
+<text x="32" y="838" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">block         the writer waits</text>
+<text x="32" y="860" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">queue_size = 0: nothing is stored.</text>
+<text x="32" y="871" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">Link up: sent at once. Link down: the overflow policy.</text>
+<text x="32" y="882" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">At-most-once. Every loss is counted in queue.dropped.</text>
+<text x="420" y="750" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">1 class    control, state, in, out, then data</text>
+<text x="420" y="762" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">2 in class fifo (default) | time | lifo | size</text>
+<text x="420" y="774" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">strict order: concurrent transfers = 1</text>
+<text x="420" y="786" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">lifo with an ordered reader: logged as a warning</text>
+<text x="420" y="846" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">window      times of day (UTC) when transfers start</text>
+<text x="420" y="858" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">rate        the largest bytes for each second</text>
+<text x="420" y="870" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">not_before  earliest time for one segment</text>
+<text x="420" y="882" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">class control is exempt from window by default</text>
+<text x="32" y="942" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">name, size, sha256   as today (in the MVP)</text>
+<text x="32" y="953" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">kind          data | call</text>
+<text x="32" y="964" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">media_type    IANA type: text/csv, video/mp4, ...</text>
+<text x="32" y="975" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">encoding      identity | gzip, on the link only</text>
+<text x="32" y="986" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">class         the order class</text>
+<text x="32" y="997" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">created_utc   when the sender made the segment</text>
+<text x="32" y="1008" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">not_before    earliest time to send</text>
+<text x="32" y="1019" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">expires_utc   then discarded and counted (expired)</text>
+<text x="32" y="1030" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">invoke_at     kind call: when to invoke</text>
+<text x="32" y="1041" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" xml:space="preserve" style="white-space:pre">attachments   kind call: list of segment:ID</text>
+<text x="420" y="942" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">status file</text>
+<text x="420" y="954" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">the queue and the last state, written every scan</text>
+<text x="420" y="966" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">aiko_store_forward status --outbox DIR</text>
+<text x="420" y="978" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">works with no MQTT server and no Dashboard</text>
+<text x="420" y="990" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">--log_file</text>
+<text x="420" y="1002" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">link, connection and segment state changes at INFO</text>
+<text x="420" y="1014" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">retention, as today</text>
+<text x="420" y="1026" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">--sent_max_age · done_max_age · --partial_max_age</text>
+<text x="420" y="1038" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">after the MVP: sent_size and done_size (bounds by number)</text>
+<text x="32" y="1076" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.14em">LEGEND</text>
+<rect x="96" y="1067" width="20" height="12" rx="3" fill="#fbe4d8" stroke="#eb6c36" stroke-width="1"/>
+<text x="124" y="1076" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">the MVP statement</text>
+<rect x="232" y="1067" width="20" height="12" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="260" y="1076" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">in the MVP</text>
+<rect x="336" y="1067" width="20" height="12" rx="3" fill="rgba(46,90,168,0.05)" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,3"/>
+<text x="364" y="1076" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">after the MVP</text>
+<circle cx="460" cy="1073" r="8" fill="#f5f5f5" stroke="#eb6c36" stroke-width="1"/>
+<text x="460" y="1076" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" font-weight="600">n</text>
+<text x="476" y="1076" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">step in the life of one segment</text>
+<line x1="32" y1="1086" x2="760" y2="1086" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<text x="32" y="1100" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" letter-spacing="0.06em">Aiko Services StoreForward — next design (proposal), 2026-11-26</text>
+</svg>
+  </div>
+</body>
+</html>
