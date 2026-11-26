@@ -154,7 +154,7 @@
 <rect x="428" y="240" width="232" height="56" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
 <text x="544.0" y="260.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">Failed, then sent again</text>
 <text x="544.0" y="273.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">failed_timeout · failed_sha256</text>
-<text x="544.0" y="284.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">failed_transport_&lt;detail&gt; · rejected_busy</text>
+<text x="544.0" y="284.0" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">failed_&lt;transport&gt;_&lt;detail&gt; · rejected_busy</text>
 <rect x="684" y="240" width="152" height="56" rx="6" fill="#f5f5f5"/>
 <rect x="684" y="240" width="152" height="56" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
 <text x="760.0" y="266.0" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-weight="600">cancelled</text>
@@ -265,7 +265,7 @@
 <text x="1014.0" y="206" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">the acknowledgment arrived</text>
 <text x="1014.0" y="218" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">(at-most-once)</text>
 <text x="196" y="326" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">retry with a fresh id; back-off 60 s, doubling to 3600 s</text>
-<text x="560" y="326" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">failed_transport_&lt;detail&gt; replaces failed_http_&lt;status&gt; (the one name that changes in the MVP)</text>
+<text x="560" y="326" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">failed_&lt;transport&gt;_&lt;detail&gt;: failed_http_&lt;status&gt; stays; failed_mqtt_&lt;detail&gt; is new in the MVP</text>
 <text x="212" y="304" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start"></text>
 <text x="28" y="600" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start">failed_timeout: the part stays for resume until --partial_max_age. failed_sha256, failed_store: the part is discarded.</text>
 <text x="640" y="522" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="start" font-weight="600">MQTT[S]: the link is up when three things are true</text>

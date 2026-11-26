@@ -70,7 +70,7 @@ design.
 | X1.1 | ADR-A (the link protocol) and ADR-B (bulk data over MQTT for StoreForward), with the one-sentence addition to P13 | Two accepted ADRs |
 | X1.2 | Move the code that is the same for every transport out of `store_forward_http.py`: the part and `.meta` handling, the sha256 check, the move to the inbox, the receiver offset rule | A module `store_forward_link.py`, with no behavior change. The HTTP tests stay green with no edit |
 | X1.3 | The chunk frame, the window and the seven messages as pure functions with unit tests | Design 4.2 and 4.4 in code |
-| X1.4 | Rename `failed_http_<status>` to `failed_transport_<detail>` | Design 4.5 |
+| X1.4 | A compatibility test set: the HTTP tests of today, and a video application of today, run with no edit after each later phase | Design 2 |
 
 **Leaves the phase when:** all tests of today pass, and X1.2 changed no test.
 
@@ -105,7 +105,7 @@ other. This is true in both directions, with an MQTT server restart during the t
 
 | # | Task | Result |
 |---|------|--------|
-| X4.1 | The conformance suite, with the transport as a parameter. Both transports must pass all of it | Design 4.5 and 10.1 |
+| X4.1 | The conformance suite, with the transport as a parameter. Each case runs with text, video (MP4) and random bytes. Both transports must pass all of it | Design 4.5 and 10.1 |
 | X4.2 | The test harness for processes, moved into this repository in a generic form | Start, kill, stop, continue, logs |
 | X4.3 | The network monkey: a TCP proxy in Python | Design 10.2 |
 | X4.4 | The process monkey and the MQTT monkey | Design 10.2 |
@@ -137,6 +137,7 @@ All of these are true:
 2. Gate 1 of design 10.4 passes on both transports.
 3. The six diagrams agree with the code.
 4. The documents say which failures the tests cover, and claim no more.
+5. A video application of today works with no change on both transports (design 2).
 
 **Phase X pauses here.** An application that waits for the MQTT transport can now pin this
 commit and continue its own build and deployment phases.

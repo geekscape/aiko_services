@@ -81,13 +81,28 @@ Limits of this design:
   deferred amendment DA-6 (ADR-029, proposed).
 - It does not design the complex and hierarchical data structures of goal 4. Those come later.
 
+**Compatibility with applications of today (a requirement).** StoreForward is in use today
+for video segments, and it moves a file of any type. This design and its implementation keep
+that:
+
+- A file of any type is a segment, on every transport. StoreForward does not read the bytes.
+- Video segments from `VideoWriteStoreForward` and text segments from `TextWriteStoreForward`
+  both move on HTTP and on MQTT. The elements and a PipelineDefinition do not change.
+- An application that uses the HTTP transport today works with no change. The `server` and
+  `edge` commands and their options stay. So do the directories, the Actor commands, the
+  share items and the state names.
+- The conformance suite runs each case with three kinds of segment: text, video (MP4) and a
+  file of random bytes (section 10.1).
+- The MVP gate includes a video application of today, with no change to it, on both
+  transports.
+
 ## 3. Layers
 
 ```
  Application        Pipelines, Actors, an operator with "cp"
  ─────────────────────────────────────────────────────────────────────────
  Elements           WriteStoreForward | ReadStoreForward | CommitStoreForward
-                    codecs: text now, video and others later
+                    today: text codec, video writer; more later
  ─────────────────────────────────────────────────────────────────────────
  Store              outbox, partial, inbox, sent        ◄── directories are
                     policy: custody, queue_size, order,     the durable state
@@ -289,8 +304,9 @@ control plane of the local MQTT server is not touched. This needs an ADR (sectio
 | Store layout | Section 6 |
 | Share items and metrics | Section 11 |
 
-One state name changes, in the MVP. `failed_http_<status>` becomes
-`failed_transport_<detail>`. The HTTP transport puts the HTTP status in the detail.
+No state name changes. The HTTP transport keeps `failed_http_<status>`, so that an
+application that reads it today still works. The MQTT transport uses `failed_mqtt_<detail>`.
+The pattern is `failed_<transport>_<detail>`.
 
 Two states need a definition that holds for push and pull. `offered` means that the offer was
 made and no `accept` came back yet. On a push transport that time is short. On a pull
@@ -533,19 +549,19 @@ that installs it. The design of that Service is not in this document.
 
 ## 8. States
 
-The sender and receiver states of today stay. After the MVP, version 1 adds three sender
-states. One state is renamed in the MVP.
+The sender and receiver states of today stay, with their names. The MVP adds one failure
+state for the MQTT transport. After the MVP, version 1 adds three sender states.
 
 | New state | Meaning |
 |-----------|---------|
-| `held` | The segment waits for `window`, `rate` or `not_before` (section 6.4) |
-| `dropped` | The queue policy removed the segment before it was verified (section 6.2) |
-| `expired` | `expires_utc` passed before the segment was verified |
-| `failed_transport_<detail>` | A new name, in the MVP, for `failed_http_<status>` (section 4.5) |
+| `failed_mqtt_<detail>` | In the MVP. A failure of the MQTT transport, as `failed_http_<status>` is for HTTP (section 4.5) |
+| `held` | After the MVP. The segment waits for `window`, `rate` or `not_before` (section 6.4) |
+| `dropped` | After the MVP. The queue policy removed the segment before it was verified (section 6.2) |
+| `expired` | After the MVP. `expires_utc` passed before the segment was verified |
 
 The receiver adds `invoked` and `rejected_call` for a segment of `kind` `call`.
 
-The MVP adds no state, and renames one. The diagrams `store-forward-current-states` and
+The MVP changes no state of the HTTP transport. The diagrams `store-forward-current-states` and
 `store-forward-next-states` show the two sets.
 
 ## 9. The MQTT Connection
@@ -681,6 +697,10 @@ The conformance suite starts from the nine end-to-end cases that exist for HTTP:
 - The database stops.
 - Two links operate at the same time.
 
+Each case runs with three kinds of segment: a text segment, a video segment (MP4) and a file
+of random bytes. So the suite proves that text, video and any other file type move on each
+transport.
+
 ### 10.2 Chaos monkeys
 
 Each monkey injects one class of fault. They can run together.
@@ -797,7 +817,9 @@ On HTTP, TLS and the network do it. Signed segments are a later subject.
 | The share items marked "yes", `--log_file`, the status command, the basic plug-in page | The full plug-in page, share state carried to a remote Dashboard |
 | The three current diagrams and the three next diagrams | The diagrams made again from the code |
 
-The HTTP transport does not change in the MVP, except for the one state name in section 4.5.
+The HTTP transport does not change in the MVP. An application that uses it today, for video
+segments or for any other file, works with no change. The MVP gate proves that with a video
+application of today on both transports (section 2).
 
 ## 14. Constitution and ADR register
 
