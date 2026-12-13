@@ -6,6 +6,18 @@ Every substantive change appends an entry under its date heading
 This journal begins at the constitution's first public release. The
 pre-publication history is maintained privately.
 
+## 2026-12-13
+
+- **Update** — [g_01_ReleaseProcessGuide.md](g_01_ReleaseProcessGuide.md):
+  the package version comes from the Git tag. Hatch writes
+  `src/aiko_services/_version.py` during the build, and
+  `src/aiko_services/__init__.py` imports `__version__` from it.
+  `pyproject.toml` declares `dynamic = ["version"]` and holds no version
+  number. Thus the release edits only `__id__`, and the tag must be present
+  before the build. A build from a commit after the tag reports a development
+  version. Step 4, step 5, step 6 and the checklist reflect this sequence.
+  The top-level `ReadMe.md` maintainer section matches the guide.
+
 ## 2026-11-24
 
 - **Creation** — [adr/ADR-029_UnreliableLinksStoreForward.md](adr/ADR-029_UnreliableLinksStoreForward.md):

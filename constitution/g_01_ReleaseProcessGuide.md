@@ -1,15 +1,15 @@
 ---
 title: "Aiko Services: Release Process Guide"
 description: How to release Aiko Services end-to-end — test, update the
-  documentation and constitution, write the release notes, bump the version,
-  tag, clean-clone build, token-based publish to PyPI, GitHub release page,
-  release announcements and post-release fixes
+  documentation and constitution, write the release notes, set the release
+  date, tag, clean-clone build, token-based publish to PyPI, GitHub release
+  page, release announcements and post-release fixes
 type: guide
 audience: [project-lead, ai-coding-agents]
 status: operational
 ste: adapted
 related: [g_03_AgentContext, e_06_TestingStrategy]
-last_updated: 2026-09-02
+last_updated: 2026-12-13
 ---
 
 # Aiko Services: Release Process Guide
@@ -189,32 +189,33 @@ The notes are used again, word for word, for the GitHub release web-page
 
 ## 5. Step 4: Update the version identifier and date
 
-### 5.1 Version bump — two files, always both
+### 5.1 Version identifier and date
 
-| File | Field | Example (v0.7) |
-|------|-------|----------------|
-| `src/aiko_services/__init__.py` | `__version__` | `"v0.7"` |
+The package version comes from the Git tag. Hatch reads the nearest
+reachable tag and writes `src/aiko_services/_version.py` during the build,
+and `src/aiko_services/__init__.py` imports `__version__` from that file.
+Thus only the date is a manual edit:
+
+| File | Field | Example |
+|------|-------|---------|
 | `src/aiko_services/__init__.py` | `__id__` | `"2026-07-06_a"` |
-| `pyproject.toml` | `version` | `"0.7"` |
 
-**Sharp edge:** `pyproject.toml:version` is static and is what Hatch uses
-for the package version.  It is *not* derived from `__init__.py`.  During
-the v0.7 release the tag was applied first, before the `pyproject.toml`
-bump. That sequence would have built and published as 0.6. The tag had
-to be
-force-moved (`git tag -fa v0.7 <commit>` then
-`git push origin v0.7 --force`).  Bump both files *before* tagging.
+**Note:** The tag *is* the version. Build from the tagged commit. If
+`HEAD` is later than the tag, Hatch reports the next development version
+(for example `0.8.dev329+g2d17c3318`), and the build would publish that.
+Tag first, then build from a clone of the tag (see §7.1). Confirm it
+with `hatch version` before the build.
 
 ---
 
 ## 6. Step 5: Tag the local and remote repository
 
-Commit the release preparation (version bump plus release notes), push,
-then tag the commit that contains *both* version bumps and push the tag ...
+Commit the release preparation (the `__id__` update plus release notes),
+push, then tag that commit and push the tag. The tag is the version that
+Hatch reports, so it must be present before the build ...
 
 ```
-git add src/aiko_services/__init__.py pyproject.toml  \
-        documentation/release_notes.md
+git add src/aiko_services/__init__.py documentation/release_notes.md
 git commit    # descriptive release-preparation commit message
 git push      # manual: performed by the project lead
 git tag -a v0.7 -m "Release version v0.7: 2026-07-06_a"
@@ -240,12 +241,15 @@ working tree produced a 36 MB wheel containing local test videos
 Never build from a working tree. Always build from a fresh `git clone` ...
 
 ```
-git clone https://github.com/geekscape/aiko_services.git aiko_services_release
+git clone --branch v0.7 \
+    https://github.com/geekscape/aiko_services.git aiko_services_release
 cd aiko_services_release
+git describe --tags   # must report "v0.7"
 python3 -m venv venv
 source venv/bin/activate
 pip install -U pip hatch
-hatch build   # produces dist/*.whl and dist/*.tar.gz
+hatch version         # must report "0.7", not a "dev" version
+hatch build           # produces dist/*.whl and dist/*.tar.gz
 ```
 
 ### 7.2 Verify the build before publishing
@@ -407,13 +411,17 @@ GitHub does not change the PyPI page of a version already published.
 4. [ ] `documentation/release_notes.md` new `## Release Notes vX.Y`
        section written and reviewed by the project lead ... and OKF
        front-matter `version` and `last_updated` fields bumped
-5. [ ] `__version__` and `__id__` updated in `src/aiko_services/__init__.py`
-6. [ ] `version` updated in `pyproject.toml` (Hatch uses this one)
+5. [ ] `__id__` updated in `src/aiko_services/__init__.py`. `__version__`
+       comes from the Git tag through Hatch, and `pyproject.toml`
+       holds no version number
+6. [ ] Release notes OKF front-matter `version` and `last_updated` fields
+       bumped (they follow the tag)
 7. [ ] Committed and pushed (push is manual, by the project lead)
-8. [ ] Annotated tag `vX.Y` on the commit that contains *both* version
-       bumps. The tag message date agrees with `__id__`. The tag is
-       pushed, and the tag push produces its own green CI run
-9. [ ] Fresh `git clone`, then `hatch build`
+8. [ ] Annotated tag `vX.Y` on the release commit. The tag message date
+       agrees with `__id__`. The tag is pushed, and the tag push produces
+       its own green CI run
+9. [ ] Fresh `git clone --branch vX.Y`, then `hatch version` reports `X.Y`
+       (not a "dev" version), then `hatch build`
 10. [ ] Wheel verified: well under 1 MB, source only
 11. [ ] Published with `hatch publish dist/` using `__token__` + API token
 12. [ ] Live release verified on pypi.org

@@ -1,6 +1,17 @@
 import aiko_services.main
 
-__version__ = "0.8-dev"
+# Hatch writes this file during a build, with the version derived from the
+# Git tags.  A source checkout that has not been built falls back to the
+# installed distribution's metadata, then to a clearly invalid placeholder
+try:
+    from aiko_services._version import version as __version__
+except ModuleNotFoundError:
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        __version__ = version("aiko_services")
+    except PackageNotFoundError:
+        __version__ = "0.0.0+unknown"
+
 __id__ = "2026-11-23_b"
 
 from aiko_services.main import *
