@@ -125,7 +125,7 @@ class StorageFileImpl(Storage):
             register_service=register_service)
 
         self.share.update({                                # Inherit from Actor
-            "source_file": f"v{_VERSION}⇒ {__file__}",
+            "source_file": f"v{_VERSION}⇒\xa0{__file__}",
             "storage_url": storage_url,
             "uid_counter": 0
         })

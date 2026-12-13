@@ -311,7 +311,7 @@ class LifeCycleManagerTestImpl(LifeCycleManagerTest):
         self.share = {
             "lifecycle": "ready",
             "log_level": get_log_level_name(_LOGGER),
-            "source_file": f"v{_VERSION}⇒ {__file__}",
+            "source_file": f"v{_VERSION}⇒\xa0{__file__}",
             "client_count": client_count
         }
         self.ec_producer = compose_instance(
@@ -415,7 +415,7 @@ class LifeCycleClientTestImpl(LifeCycleClientTest):
         self.share = {
             "lifecycle": "ready",
             "log_level": get_log_level_name(_LOGGER),
-            "source_file": f"v{_VERSION}⇒ {__file__}",
+            "source_file": f"v{_VERSION}⇒\xa0{__file__}",
             "client_id": client_id
         }
         self.ec_producer = compose_instance(

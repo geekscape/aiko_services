@@ -45,7 +45,7 @@ class MQTTTestImpl(MQTTTest):
     def __init__(self, context):
         context.call_init(self, "Actor", context)
 
-        self.share["source_file"] = f"v{_VERSION}⇒ {__file__}"
+        self.share["source_file"] = f"v{_VERSION}⇒\xa0{__file__}"
         self.share["message"] = None
 
         self.actor_discovery = ActorDiscovery(self)

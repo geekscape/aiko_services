@@ -104,7 +104,7 @@ class CategoryImpl(Category):
         self.dependency = context.get_implementation("Dependency")    # methods
 
         self.share.update({                       # Inherit from Actor
-            "source_file": f"v{CATEGORY_VERSION}⇒ {__file__}",
+            "source_file": f"v{CATEGORY_VERSION}⇒\xa0{__file__}",
             "entries": {},                        # Categories and Dependencies
             "entries_count": 0})
         self.ec_producer = compose_instance(
