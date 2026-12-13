@@ -295,7 +295,7 @@ class ProcessManagerImpl(ProcessManager):
         self.share = {
             "lifecycle": "ready",
             "log_level": get_log_level_name(self.logger),
-            "source_file": f"v{VERSION}⇒ {__file__}",
+            "source_file": f"v{VERSION}⇒\xa0{__file__}",
             "definition_pathname": definition_pathname,
             "metrics": {
                 "created": 1,  # Including self, i.e this ProcessManager 😅

@@ -371,7 +371,7 @@ class TextCodec(SegmentCodec):
         if text is None or text == "":
             return []
         text = str(text)
-        if text.startswith("﻿"):
+        if text.startswith("\ufeff"):
             text = text[1:]
         if len(text.encode("utf-8")) <= self.max_segment_bytes:
             return [dict(fields, **{self.text_field: text})]

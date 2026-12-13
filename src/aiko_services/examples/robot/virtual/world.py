@@ -573,7 +573,7 @@ class World(aiko.PipelineElement):  # TODO: Should be a DataSource
     def __init__(self, context):
         context.set_protocol("device:0")
         context.call_init(self, "PipelineElement", context)
-        self.share["source_file"] = f"v{_VERSION}⇒ {__file__}"
+        self.share["source_file"] = f"v{_VERSION}⇒\xa0{__file__}"
 
     def start_stream(self, stream, stream_id):
         rate, _ = self.get_parameter("rate", default=_FRAME_RATE)
