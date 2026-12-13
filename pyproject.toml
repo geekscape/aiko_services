@@ -1,6 +1,6 @@
 [project]
 name = "aiko_services"
-version = "0.8.dev0"  # PEP 440 form of __version__ "0.8-dev"
+dynamic = ["version"]
 readme = "ReadMe.md"
 description = "Distributed embedded service framework for A.I and robotics"
 requires-python = ">=3.9.0,<3.15"
@@ -112,6 +112,12 @@ aiko_whisplay = "aiko_services.actors.whisplay.cli:main"
 
 [tool.hatch]
 
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.build.hooks.vcs]
+version-file = "src/aiko_services/_version.py"
+
 # [tool.pyrefly]
 # project-includes = ["**/*"]
 # project-excludes = [
@@ -121,7 +127,7 @@ aiko_whisplay = "aiko_services.actors.whisplay.cli:main"
 # ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
