@@ -36,27 +36,30 @@
 #   binary codec needs no in-file header
 #   (documentation/elements/media/store_forward_base.md, generality gaps)
 
-from abc import ABC, abstractmethod
-from datetime import datetime, timezone
 import json
 import logging
 import os
 import re
 import threading
 import time
-from typing import Dict, List, Optional, Tuple
 import uuid
+from abc import ABC, abstractmethod
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Tuple
 
 import aiko_services as aiko
-from aiko_services.main.store_forward.store_forward_message import (
-    utc_now, valid_segment_name
-)
 import aiko_services.elements.media.scheme_store_forward  # "store_forward://"
+from aiko_services.main.store_forward.store_forward_message import utc_now, valid_segment_name
 
 __all__ = [
-    "CommitStoreForward", "ReadStoreForward", "SegmentCodec",
-    "SegmentReader", "SegmentWriter", "WriteStoreForward",
-    "parse_segment_name", "segment_name"
+    "CommitStoreForward",
+    "ReadStoreForward",
+    "SegmentCodec",
+    "SegmentReader",
+    "SegmentWriter",
+    "WriteStoreForward",
+    "parse_segment_name",
+    "segment_name",
 ]
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,15 +69,16 @@ _NAME_RE = re.compile(
     r"^(?P<writer>[A-Za-z0-9-]{1,24})"
     r"_(?P<utc>\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d{6})"
     r"_(?P<sequence>\d{6,12})"
-    r"(?P<extension>(\.[A-Za-z0-9]{1,8}){1,3})$")
+    r"(?P<extension>(\.[A-Za-z0-9]{1,8}){1,3})$"
+)
 
-DEFAULT_COMMIT_TIMEOUT = 600.0      # seconds before a claimed segment retries
-DEFAULT_DONE_MAX_AGE = 2592000.0    # 30 days in "done/"; 0 keeps every one
-DEFAULT_GAP_TIMEOUT = 900.0         # seconds to wait for a missing sequence
-DEFAULT_MAX_ATTEMPTS = 3            # emissions of one segment, then rejected
-DEFAULT_RATE = 1.0                  # inbox polls per second
-REPLACE_RETRY_SECONDS = 5.0         # Windows: target held by another process
-SWEEP_PERIOD = 3600.0               # seconds between "done/" sweeps
+DEFAULT_COMMIT_TIMEOUT = 600.0  # seconds before a claimed segment retries
+DEFAULT_DONE_MAX_AGE = 2592000.0  # 30 days in "done/"; 0 keeps every one
+DEFAULT_GAP_TIMEOUT = 900.0  # seconds to wait for a missing sequence
+DEFAULT_MAX_ATTEMPTS = 3  # emissions of one segment, then rejected
+DEFAULT_RATE = 1.0  # inbox polls per second
+REPLACE_RETRY_SECONDS = 5.0  # Windows: target held by another process
+SWEEP_PERIOD = 3600.0  # seconds between "done/" sweeps
 
 STATE_WRITER = "store_forward_write_{writer}.json"
 STATE_READER = "store_forward_read.json"
@@ -82,12 +86,14 @@ STATE_READER = "store_forward_read.json"
 # --------------------------------------------------------------------------- #
 # Segment names
 
+
 def segment_name(writer, sequence, extension, now=None) -> str:
     """Segment file name "<writer>_<UTC>_<sequence><extension>"."""
 
     now = now or datetime.now(timezone.utc)
     stamp = now.strftime("%Y-%m-%d_%H-%M-%S-%f")
     return f"{writer}_{stamp}_{int(sequence):06d}{extension}"
+
 
 def new_epoch() -> str:
     """A writer epoch: UTC to the microsecond and a random suffix, one
@@ -97,6 +103,7 @@ def new_epoch() -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     return f"{stamp}_{uuid.uuid4().hex[:8]}"
 
+
 def parse_segment_name(name) -> Optional[Tuple[str, str, int, str]]:
     """(writer, utc, sequence, extension), or None for a foreign name."""
 
@@ -105,11 +112,12 @@ def parse_segment_name(name) -> Optional[Tuple[str, str, int, str]]:
     match = _NAME_RE.match(name)
     if not match:
         return None
-    return (match["writer"], match["utc"], int(match["sequence"]),
-            match["extension"])
+    return (match["writer"], match["utc"], int(match["sequence"]), match["extension"])
+
 
 # --------------------------------------------------------------------------- #
 # Small file helpers
+
 
 def _write_json_atomic(path, data):
     temporary = f"{path}.tmp"
@@ -118,6 +126,7 @@ def _write_json_atomic(path, data):
         file.flush()
         os.fsync(file.fileno())
     os.replace(temporary, path)
+
 
 def _read_json(path, default):
     try:
@@ -128,6 +137,7 @@ def _read_json(path, default):
     except (OSError, ValueError) as error:
         _LOGGER.warning(f"store_forward: state {path} not readable: {error}")
         return default
+
 
 def _replace_with_retry(source, target, seconds=REPLACE_RETRY_SECONDS):
     """os.replace(), retried while Windows reports the target in use."""
@@ -142,9 +152,11 @@ def _replace_with_retry(source, target, seconds=REPLACE_RETRY_SECONDS):
                 raise
             time.sleep(0.1)
 
+
 def _fsync_file(path):
     with open(path, "rb+") as file:
         os.fsync(file.fileno())
+
 
 def _token(text, limit=32):
     """One Share token: non-token characters become "_" (Share values are
@@ -152,9 +164,11 @@ def _token(text, limit=32):
 
     return re.sub(r"[^A-Za-z0-9._:@/-]", "_", str(text))[:limit] or "-"
 
+
 # --------------------------------------------------------------------------- #
 # SegmentCodec: what is particular to one media type.  Everything else
 # (names, order, atomic write, claim, commit, retention) is generic
+
 
 class SegmentCodec(ABC):
     """Turn frames into segment files and segment files back into frames.
@@ -194,8 +208,10 @@ class SegmentCodec(ABC):
     def read(self, path: str) -> Tuple[dict, List[dict]]:
         """(header, frames); each frame is a dict of Pipeline fields."""
 
+
 # --------------------------------------------------------------------------- #
 # SegmentWriter: sequence state and the temporary-file-then-rename write
+
 
 class SegmentWriter:
     """Write frames as segments into an outbox, in sequence order.
@@ -206,17 +222,14 @@ class SegmentWriter:
     write reuses the sequence.  A lost state file starts a new epoch, so a
     reader never mistakes a restarted sequence for an old one."""
 
-    def __init__(self, outbox, writer, codec: SegmentCodec,
-                 state_directory=".", logger=None):
+    def __init__(self, outbox, writer, codec: SegmentCodec, state_directory=".", logger=None):
         if not WRITER_RE.match(str(writer)):
-            raise ValueError(
-                f'segment_prefix "{writer}" must be [A-Za-z0-9-], 1 to 24')
+            raise ValueError(f'segment_prefix "{writer}" must be [A-Za-z0-9-], 1 to 24')
         self.outbox = outbox
         self.writer = writer
         self.codec = codec
         self.logger = logger or _LOGGER
-        self.state_path = os.path.join(
-            state_directory, STATE_WRITER.format(writer=writer))
+        self.state_path = os.path.join(state_directory, STATE_WRITER.format(writer=writer))
         state = _read_json(self.state_path, None)
         if not state or "epoch" not in state:
             state = {"epoch": new_epoch(), "sequence": 0}
@@ -224,7 +237,7 @@ class SegmentWriter:
         self.epoch = str(state["epoch"])
         self.sequence = int(state.get("sequence", 0))
         self.segments_written = 0
-        self._open = None            # (name, temporary path) while open
+        self._open = None  # (name, temporary path) while open
 
     def write(self, fields: dict) -> List[str]:
         """Write one frame; the names of the segments that became visible."""
@@ -246,8 +259,7 @@ class SegmentWriter:
         sequence = self.sequence + 1
         name = segment_name(self.writer, sequence, self.codec.extension())
         temporary = os.path.join(self.outbox, f".{name}")
-        header = {"writer": self.writer, "epoch": self.epoch,
-                  "sequence": sequence, "created_utc": utc_now()}
+        header = {"writer": self.writer, "epoch": self.epoch, "sequence": sequence, "created_utc": utc_now()}
         self.codec.open(temporary, header)
         self._open = (name, temporary)
 
@@ -266,12 +278,13 @@ class SegmentWriter:
             raise
         self.sequence += 1
         self.segments_written += 1
-        _write_json_atomic(self.state_path,
-                           {"epoch": self.epoch, "sequence": self.sequence})
+        _write_json_atomic(self.state_path, {"epoch": self.epoch, "sequence": self.sequence})
         return name
+
 
 # --------------------------------------------------------------------------- #
 # SegmentReader: inbox scan, per-writer order, claim, commit, retention
+
 
 class SegmentReader:
     """Claim segments from an inbox one at a time, in per-writer order.
@@ -291,11 +304,18 @@ class SegmentReader:
     moved to "rejected/".  The poll() and commit() methods may run on
     different threads."""
 
-    def __init__(self, inbox, work_directory, codec: SegmentCodec,
-                 file_glob=None, gap_timeout=DEFAULT_GAP_TIMEOUT,
-                 commit_timeout=DEFAULT_COMMIT_TIMEOUT,
-                 max_attempts=DEFAULT_MAX_ATTEMPTS,
-                 done_max_age=DEFAULT_DONE_MAX_AGE, logger=None):
+    def __init__(
+        self,
+        inbox,
+        work_directory,
+        codec: SegmentCodec,
+        file_glob=None,
+        gap_timeout=DEFAULT_GAP_TIMEOUT,
+        commit_timeout=DEFAULT_COMMIT_TIMEOUT,
+        max_attempts=DEFAULT_MAX_ATTEMPTS,
+        done_max_age=DEFAULT_DONE_MAX_AGE,
+        logger=None,
+    ):
         self.inbox = inbox
         self.codec = codec
         self.extension = codec.extension()
@@ -310,20 +330,23 @@ class SegmentReader:
         for directory in (self.processing, self.done, self.rejected):
             os.makedirs(directory, exist_ok=True)
         self.state_path = os.path.join(work_directory, STATE_READER)
-        self.applied: Dict[str, int] = {
-            key: int(value) for key, value in
-            _read_json(self.state_path, {}).items()}
+        self.applied: Dict[str, int] = {key: int(value) for key, value in _read_json(self.state_path, {}).items()}
         self.lock = threading.Lock()
-        self.in_flight = None        # dict, see _claim()
+        self.in_flight = None  # dict, see _claim()
         self._first_seen: Dict[str, float] = {}
         self._headers: Dict[str, Tuple[float, dict]] = {}
-        self._recovery = sorted(
-            name for name in os.listdir(self.processing)
-            if not name.startswith("."))
+        self._recovery = sorted(name for name in os.listdir(self.processing) if not name.startswith("."))
         self._last_sweep = 0.0
-        self.counters = {"claimed": 0, "applied": 0, "duplicates": 0,
-                         "gaps": 0, "rejected": 0, "retries": 0, "waiting": 0,
-                         "oldest_waiting_s": 0}
+        self.counters = {
+            "claimed": 0,
+            "applied": 0,
+            "duplicates": 0,
+            "gaps": 0,
+            "rejected": 0,
+            "retries": 0,
+            "waiting": 0,
+            "oldest_waiting_s": 0,
+        }
 
     # Poll: called by the frame generator ---------------------------------- #
 
@@ -344,11 +367,9 @@ class SegmentReader:
             if name is None:
                 return None
             try:
-                _replace_with_retry(os.path.join(self.inbox, name),
-                                    os.path.join(self.processing, name))
+                _replace_with_retry(os.path.join(self.inbox, name), os.path.join(self.processing, name))
             except OSError as error:
-                self.logger.warning(f"store_forward: cannot claim {name}: "
-                                    f"{error}")
+                self.logger.warning(f"store_forward: cannot claim {name}: {error}")
                 return None
             self._first_seen.pop(name, None)
             self._headers.pop(name, None)
@@ -373,8 +394,7 @@ class SegmentReader:
             if header is None:
                 continue
             writer, _, sequence, _ = parsed
-            if header.get("writer") != writer  \
-                    or int(header.get("sequence", -1)) != sequence:
+            if header.get("writer") != writer or int(header.get("sequence", -1)) != sequence:
                 self._reject(path, name, "header does not match name")
                 continue
             self._first_seen.setdefault(name, now)
@@ -405,7 +425,8 @@ class SegmentReader:
                 self.logger.warning(
                     f"store_forward: {key}: sequences {expected} to "
                     f"{sequence - 1} did not arrive in {self.gap_timeout:.0f}"
-                    f" s, continuing at {sequence}")
+                    f" s, continuing at {sequence}"
+                )
                 self.counters["gaps"] += 1
                 ready.append(name)
         return min(ready) if ready else None
@@ -439,14 +460,17 @@ class SegmentReader:
         parsed = parse_segment_name(name)
         writer = parsed[0] if parsed else header.get("writer", "-")
         self.in_flight = {
-            "name": name, "key": f"{writer} {header.get('epoch', '-')}",
+            "name": name,
+            "key": f"{writer} {header.get('epoch', '-')}",
             "sequence": int(header.get("sequence", parsed[2] if parsed else 0)),
-            "frames": frames, "remaining": len(frames), "claimed": now,
-            "attempts": 1}
+            "frames": frames,
+            "remaining": len(frames),
+            "claimed": now,
+            "attempts": 1,
+        }
         self.counters["claimed"] += 1
         if recovered:
-            self.logger.info(f"store_forward: {name}: emitted again "
-                             f"after a restart")
+            self.logger.info(f"store_forward: {name}: emitted again after a restart")
         return name, [dict(frame, segment=name) for frame in frames]
 
     def _retry_in_flight(self, now):
@@ -456,17 +480,19 @@ class SegmentReader:
         if flight["attempts"] >= self.max_attempts:
             name = flight["name"]
             self.in_flight = None
-            self._reject(os.path.join(self.processing, name), name,
-                f"not committed after {flight['attempts']} attempts")
+            self._reject(
+                os.path.join(self.processing, name), name, f"not committed after {flight['attempts']} attempts"
+            )
             return None
         flight["attempts"] += 1
         flight["claimed"] = now
         flight["remaining"] = len(flight["frames"])
         self.counters["retries"] += 1
-        self.logger.warning(f"store_forward: {flight['name']}: not committed "
-            f"in {self.commit_timeout:.0f} s, attempt {flight['attempts']}")
-        return flight["name"], [dict(frame, segment=flight["name"])
-                                for frame in flight["frames"]]
+        self.logger.warning(
+            f"store_forward: {flight['name']}: not committed "
+            f"in {self.commit_timeout:.0f} s, attempt {flight['attempts']}"
+        )
+        return flight["name"], [dict(frame, segment=flight["name"]) for frame in flight["frames"]]
 
     # Commit: called by CommitStoreForward ---------------------------------- #
 
@@ -477,16 +503,14 @@ class SegmentReader:
         with self.lock:
             flight = self.in_flight
             if not flight or flight["name"] != name:
-                self.logger.warning(
-                    f"store_forward: commit of {name}, which is not in flight")
+                self.logger.warning(f"store_forward: commit of {name}, which is not in flight")
                 return False
             flight["remaining"] -= 1
             if flight["remaining"] > 0:
                 return False
             self.in_flight = None
             self._move_done(os.path.join(self.processing, name), name)
-            self.applied[flight["key"]] = max(
-                flight["sequence"], self.applied.get(flight["key"], 0))
+            self.applied[flight["key"]] = max(flight["sequence"], self.applied.get(flight["key"], 0))
             _write_json_atomic(self.state_path, self.applied)
             self.counters["applied"] += 1
             return True
@@ -497,15 +521,13 @@ class SegmentReader:
         target = os.path.join(self.done, name)
         try:
             _replace_with_retry(path, target)
-            os.utime(target)         # age in "done/" counts from now
+            os.utime(target)  # age in "done/" counts from now
         except OSError as error:
-            self.logger.warning(f"store_forward: {name}: not moved to done/: "
-                                f"{error}")
+            self.logger.warning(f"store_forward: {name}: not moved to done/: {error}")
 
     def _duplicate(self, name, key, sequence):
         self.counters["duplicates"] += 1
-        self.logger.info(f"store_forward: {name}: {key} sequence {sequence} "
-                         f"already applied, moved to done/")
+        self.logger.info(f"store_forward: {name}: {key} sequence {sequence} already applied, moved to done/")
         self._first_seen.pop(name, None)
         self._headers.pop(name, None)
         self._move_done(os.path.join(self.inbox, name), name)
@@ -518,8 +540,7 @@ class SegmentReader:
         try:
             _replace_with_retry(path, os.path.join(self.rejected, name))
         except OSError as error:
-            self.logger.error(f"store_forward: {name}: not moved to "
-                              f"rejected/: {error}")
+            self.logger.error(f"store_forward: {name}: not moved to rejected/: {error}")
 
     def _sweep(self, now):
         if self.done_max_age <= 0 or now - self._last_sweep < SWEEP_PERIOD:
@@ -535,8 +556,8 @@ class SegmentReader:
             except OSError:
                 pass
         if removed:
-            self.logger.info(f"store_forward: done/: removed {removed} "
-                             f"older than {self.done_max_age:.0f} s")
+            self.logger.info(f"store_forward: done/: removed {removed} older than {self.done_max_age:.0f} s")
+
 
 # --------------------------------------------------------------------------- #
 # Readers shared between ReadStoreForward and CommitStoreForward, which run
@@ -545,8 +566,10 @@ class SegmentReader:
 _READERS: Dict[Tuple[int, str], SegmentReader] = {}
 _READERS_LOCK = threading.Lock()
 
+
 def _reader_key(element, stream):
     return (id(element.pipeline), str(stream.stream_id))
+
 
 def _parameter_float(element, name, default):
     value, _ = element.get_parameter(name, default)
@@ -554,6 +577,7 @@ def _parameter_float(element, name, default):
         return float(value)
     except (TypeError, ValueError):
         raise ValueError(f'parameter "{name}" must be a number: {value!r}')
+
 
 # --------------------------------------------------------------------------- #
 # WriteStoreForward is a DataTarget: each frame's fields go through the
@@ -570,13 +594,22 @@ def _parameter_float(element, name, default):
 # SegmentCodec.  A write failure returns StreamEvent.ERROR: the Stream
 # stops rather than drop data, and the host's supervisor restarts it.
 
+
 class WriteStoreForward(aiko.DataTarget):  # PipelineElement
     CODEC = None
 
     def __init__(self, context: aiko.ContextPipelineElement):
         context.call_init(self, "PipelineElement", context)
-        self.share.update({"outbox": "-", "writer": "-", "epoch": "-",
-            "sequence": "0", "segments_written": "0", "last_segment_utc": "-"})
+        self.share.update(
+            {
+                "outbox": "-",
+                "writer": "-",
+                "epoch": "-",
+                "sequence": "0",
+                "segments_written": "0",
+                "last_segment_utc": "-",
+            }
+        )
 
     def start_stream(self, stream, stream_id):
         stream_event, diagnostic = super().start_stream(stream, stream_id)
@@ -588,8 +621,9 @@ class WriteStoreForward(aiko.DataTarget):  # PipelineElement
             codec = type(self).CODEC(self)
             state_directory = os.path.expanduser(str(state_directory))
             os.makedirs(state_directory, exist_ok=True)
-            writer = SegmentWriter(stream.variables["target_outbox"],
-                str(writer_id), codec, state_directory, self.logger)
+            writer = SegmentWriter(
+                stream.variables["target_outbox"], str(writer_id), codec, state_directory, self.logger
+            )
         except (OSError, TypeError, ValueError) as error:
             return aiko.StreamEvent.ERROR, {"diagnostic": str(error)}
         stream.variables["segment_writer"] = writer
@@ -601,8 +635,7 @@ class WriteStoreForward(aiko.DataTarget):  # PipelineElement
     def process_frame(self, stream, **fields) -> Tuple[aiko.StreamEvent, dict]:
         writer = stream.variables.get("segment_writer")
         if writer is None:
-            return aiko.StreamEvent.ERROR,  \
-                {"diagnostic": "WriteStoreForward: no segment writer"}
+            return aiko.StreamEvent.ERROR, {"diagnostic": "WriteStoreForward: no segment writer"}
         try:
             names = writer.write(fields)
         except (OSError, TypeError, ValueError) as error:
@@ -627,11 +660,11 @@ class WriteStoreForward(aiko.DataTarget):  # PipelineElement
         if not names:
             return
         self.ec_producer.update("sequence", str(writer.sequence))
-        self.ec_producer.update(
-            "segments_written", str(writer.segments_written))
+        self.ec_producer.update("segments_written", str(writer.segments_written))
         self.ec_producer.update("last_segment_utc", utc_now())
         for name in names:
             self.logger.debug(f"{self.my_id()}: segment {name}")
+
 
 # --------------------------------------------------------------------------- #
 # ReadStoreForward is a DataSource: it polls the inbox that a
@@ -657,33 +690,43 @@ class WriteStoreForward(aiko.DataTarget):  # PipelineElement
 # The PipelineDefinition lists the codec's frame fields and "segment" as
 # this element's inputs and outputs.
 
+
 class ReadStoreForward(aiko.DataSource):  # PipelineElement
     CODEC = None
 
     def __init__(self, context: aiko.ContextPipelineElement):
         context.call_init(self, "PipelineElement", context)
-        self.share.update({"inbox": "-", "claimed": "0", "applied": "0",
-            "waiting": "0", "oldest_waiting_s": "0", "gaps": "0",
-            "duplicates": "0", "rejected": "0", "retries": "0"})
+        self.share.update(
+            {
+                "inbox": "-",
+                "claimed": "0",
+                "applied": "0",
+                "waiting": "0",
+                "oldest_waiting_s": "0",
+                "gaps": "0",
+                "duplicates": "0",
+                "rejected": "0",
+                "retries": "0",
+            }
+        )
 
     def start_stream(self, stream, stream_id):
         stream.variables["store_forward_reader_factory"] = self._make_reader
-        return super().start_stream(stream, stream_id,
-            frame_generator=self._frame_generator, use_create_frame=False)
+        return super().start_stream(stream, stream_id, frame_generator=self._frame_generator, use_create_frame=False)
 
     def _make_reader(self, stream, inbox, work_directory):
         """Called by DataSchemeStoreForward.create_sources()."""
 
-        reader = SegmentReader(inbox, work_directory, type(self).CODEC(self),
-            gap_timeout=_parameter_float(
-                self, "gap_timeout", DEFAULT_GAP_TIMEOUT),
-            commit_timeout=_parameter_float(
-                self, "commit_timeout", DEFAULT_COMMIT_TIMEOUT),
-            max_attempts=int(_parameter_float(
-                self, "max_attempts", DEFAULT_MAX_ATTEMPTS)),
-            done_max_age=_parameter_float(
-                self, "done_max_age", DEFAULT_DONE_MAX_AGE),
-            logger=self.logger)
+        reader = SegmentReader(
+            inbox,
+            work_directory,
+            type(self).CODEC(self),
+            gap_timeout=_parameter_float(self, "gap_timeout", DEFAULT_GAP_TIMEOUT),
+            commit_timeout=_parameter_float(self, "commit_timeout", DEFAULT_COMMIT_TIMEOUT),
+            max_attempts=int(_parameter_float(self, "max_attempts", DEFAULT_MAX_ATTEMPTS)),
+            done_max_age=_parameter_float(self, "done_max_age", DEFAULT_DONE_MAX_AGE),
+            logger=self.logger,
+        )
         with _READERS_LOCK:
             _READERS[_reader_key(self, stream)] = reader
         return reader
@@ -691,12 +734,10 @@ class ReadStoreForward(aiko.DataSource):  # PipelineElement
     def _frame_generator(self, stream, frame_id):
         reader = stream.variables.get("store_forward_reader")
         if reader is None:
-            return aiko.StreamEvent.ERROR,  \
-                {"diagnostic": "ReadStoreForward: no segment reader"}
+            return aiko.StreamEvent.ERROR, {"diagnostic": "ReadStoreForward: no segment reader"}
         # An inbox can stay empty for longer than the Stream's grace time,
         # and a Stream with no frames is destroyed then.  Each poll keeps it
-        stream_lease = getattr(self.pipeline, "stream_leases", {}).get(
-            stream.stream_id)
+        stream_lease = getattr(self.pipeline, "stream_leases", {}).get(stream.stream_id)
         if stream_lease is not None:
             stream_lease.extend()
         result = reader.poll()
@@ -717,6 +758,7 @@ class ReadStoreForward(aiko.DataSource):  # PipelineElement
         stream.variables.pop("store_forward_reader", None)
         return super().stop_stream(stream, stream_id)
 
+
 def publish_counters(element, reader):
     """Publish a SegmentReader's counters in "element"'s shared state."""
 
@@ -724,12 +766,14 @@ def publish_counters(element, reader):
         if element.share.get(name) != str(value):
             element.ec_producer.update(name, str(value))
 
+
 # --------------------------------------------------------------------------- #
 # CommitStoreForward is the last element after a ReadStoreForward: it runs
 # only when every element before it returned StreamEvent.OKAY, and then
 # moves the segment from "processing/" to "done/".
 #
 # input: "segment", the file name that ReadStoreForward put in the frame
+
 
 class CommitStoreForward(aiko.PipelineElement):
     def __init__(self, context: aiko.ContextPipelineElement):
@@ -740,11 +784,11 @@ class CommitStoreForward(aiko.PipelineElement):
         with _READERS_LOCK:
             reader = _READERS.get(_reader_key(self, stream))
         if reader is None:
-            diagnostic = "CommitStoreForward needs a ReadStoreForward "  \
-                         "earlier in the same Pipeline and Stream"
+            diagnostic = "CommitStoreForward needs a ReadStoreForward earlier in the same Pipeline and Stream"
             return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
         if reader.commit(str(segment)):
             self.logger.debug(f"{self.my_id()}: segment {segment} done")
         return aiko.StreamEvent.OKAY, {}
+
 
 # --------------------------------------------------------------------------- #

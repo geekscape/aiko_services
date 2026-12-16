@@ -43,37 +43,29 @@
 #   (CSVSource TextWriteStoreForward ...)                 sending host
 #   (TextReadStoreForward DatabaseWriter CommitStoreForward)  receiving host
 
-from datetime import datetime, timezone
 import gzip
 import json
 import os
 import re
 import time
+from datetime import datetime, timezone
 from typing import Tuple
 
 import numpy as np
 
 import aiko_services as aiko
-from aiko_services.main.store_forward.store_forward_message import (
-    utc_now, valid_segment_name
-)
-from aiko_services.main.writing_client import WritingClient
-from aiko_services.elements.media.mp4_repair import (
-    merge_leading_parameter_sets
-)
 import aiko_services.elements.media.scheme_store_forward  # "store_forward://"
-from aiko_services.elements.media.store_forward_base import (
-    ReadStoreForward, SegmentCodec, WriteStoreForward
-)
+from aiko_services.elements.media.mp4_repair import merge_leading_parameter_sets
+from aiko_services.elements.media.store_forward_base import ReadStoreForward, SegmentCodec, WriteStoreForward
+from aiko_services.main.store_forward.store_forward_message import utc_now, valid_segment_name
+from aiko_services.main.writing_client import WritingClient
 
-__all__ = [
-    "TextCodec", "TextReadStoreForward", "TextWriteStoreForward",
-    "VideoWriteStoreForward", "segment_file_name"
-]
+__all__ = ["TextCodec", "TextReadStoreForward", "TextWriteStoreForward", "VideoWriteStoreForward", "segment_file_name"]
 
 _CV2_IMPORTED = False
 try:
     import cv2
+
     _CV2_IMPORTED = True
 except ModuleNotFoundError:  # TODO: Optional warning flag
     diagnostic = "store_forward_io.py: Couldn't import cv2 module"
@@ -81,11 +73,12 @@ except ModuleNotFoundError:  # TODO: Optional warning flag
 
 _LOGGER = aiko.process.logger(__name__)
 
-DEFAULT_FORMAT = "avc1"         # H.264 in MP4: 35 ms per 1080p frame on
-                                # an embedded ARM computer, mp4v 111 ms
-DEFAULT_FRAME_RATE = 8.0        # must match the source "rate"
+DEFAULT_FORMAT = "avc1"  # H.264 in MP4: 35 ms per 1080p frame on
+# an embedded ARM computer, mp4v 111 ms
+DEFAULT_FRAME_RATE = 8.0  # must match the source "rate"
 DEFAULT_SEGMENT_SECONDS = 10.0  # close a segment after this many seconds
-DEFAULT_SEGMENT_FRAMES = 0      # or after this many frames (0: unused)
+DEFAULT_SEGMENT_FRAMES = 0  # or after this many frames (0: unused)
+
 
 def segment_file_name(prefix="", now=None):
     """Segment file name from the UTC open time to the microsecond, one
@@ -95,6 +88,7 @@ def segment_file_name(prefix="", now=None):
     now = now or datetime.now(timezone.utc)
     stamp = now.strftime("%Y-%m-%d_%H-%M-%S-%f")
     return f"{prefix}_{stamp}.mp4" if prefix else f"{stamp}.mp4"
+
 
 # --------------------------------------------------------------------------- #
 # VideoWriteStoreForward is a DataTarget at the end of a video Pipeline.  It
@@ -135,17 +129,24 @@ def segment_file_name(prefix="", now=None):
 #
 # Note: Only supports Streams with "data_targets" parameter
 
+
 class VideoWriteStoreForward(aiko.DataTarget):  # PipelineElement
     def __init__(self, context: aiko.ContextPipelineElement):
         context.set_protocol("video_write_store_forward:0")
         context.call_init(self, "PipelineElement", context)
-        self.share.update({
-            "outbox": "-", "segment": "-", "segments_written": "0",
-            "segments_repaired": "0",
-            "frames_written": "0", "last_segment_utc": "-",
-            # Why nothing is being written, when nothing is
-            "writing_ok": True, "frames_skipped": "0"
-        })
+        self.share.update(
+            {
+                "outbox": "-",
+                "segment": "-",
+                "segments_written": "0",
+                "segments_repaired": "0",
+                "frames_written": "0",
+                "last_segment_utc": "-",
+                # Why nothing is being written, when nothing is
+                "writing_ok": True,
+                "frames_skipped": "0",
+            }
+        )
         self._segments_written = 0
         self._segments_repaired = 0
         self._frames_written = 0
@@ -153,15 +154,14 @@ class VideoWriteStoreForward(aiko.DataTarget):  # PipelineElement
         # Whether this host wants to be written to.  True until a power
         # manager says otherwise, so a host without one is unaffected
         self._writing = None
-        self._writing_was = True       # What was last published
+        self._writing_was = True  # What was last published
 
     def start_stream(self, stream, stream_id):
         stream_event, diagnostic = super().start_stream(stream, stream_id)
         if stream_event != aiko.StreamEvent.OKAY:
             return stream_event, diagnostic
         if not _CV2_IMPORTED:
-            diagnostic = "VideoWriteStoreForward needs OpenCV: pip install "  \
-                         "opencv-python"
+            diagnostic = "VideoWriteStoreForward needs OpenCV: pip install opencv-python"
             return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
         stream.variables["segment_writer"] = None
         stream.variables["segment_name"] = None
@@ -195,8 +195,7 @@ class VideoWriteStoreForward(aiko.DataTarget):  # PipelineElement
         if writing_ok != self._writing_was:
             self._writing_was = writing_ok
             self.ec_producer.update("writing_ok", writing_ok)
-            self.logger.info(f"{self.my_id()}: writing "
-                f"{'okay' if writing_ok else 'not okay'}")
+            self.logger.info(f"{self.my_id()}: writing {'okay' if writing_ok else 'not okay'}")
         if writing_ok:
             return False
         if stream.variables.get("segment_writer") is not None:
@@ -210,10 +209,8 @@ class VideoWriteStoreForward(aiko.DataTarget):  # PipelineElement
             diagnostic = "Image media_type must be a numpy array"
             return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
 
-        segment_seconds, _ = self.get_parameter(
-            "segment_seconds", DEFAULT_SEGMENT_SECONDS)
-        segment_frames, _ = self.get_parameter(
-            "segment_frames", DEFAULT_SEGMENT_FRAMES)
+        segment_seconds, _ = self.get_parameter("segment_seconds", DEFAULT_SEGMENT_SECONDS)
+        segment_frames, _ = self.get_parameter("segment_frames", DEFAULT_SEGMENT_FRAMES)
         segment_seconds = float(segment_seconds)  # parameters may be strings
         segment_frames = int(segment_frames)
 
@@ -232,8 +229,9 @@ class VideoWriteStoreForward(aiko.DataTarget):  # PipelineElement
 
             elapsed = time.monotonic() - stream.variables["segment_started"]
             frames = stream.variables["segment_frames"]
-            if (segment_frames > 0 and frames >= segment_frames)  \
-                or (segment_seconds > 0 and elapsed >= segment_seconds):
+            if (segment_frames > 0 and frames >= segment_frames) or (
+                segment_seconds > 0 and elapsed >= segment_seconds
+            ):
                 self._close_segment(stream)
 
         self.ec_producer.update("frames_written", str(self._frames_written))
@@ -245,7 +243,7 @@ class VideoWriteStoreForward(aiko.DataTarget):  # PipelineElement
         if self._writing is not None:
             self._writing.close()
             self._writing = None
-        if stream.variables.get("data_scheme"):    # guard: base has no check
+        if stream.variables.get("data_scheme"):  # guard: base has no check
             return super().stop_stream(stream, stream_id)
         return aiko.StreamEvent.OKAY, {}
 
@@ -254,7 +252,7 @@ class VideoWriteStoreForward(aiko.DataTarget):  # PipelineElement
     def _open_segment(self, stream, image):
         outbox = stream.variables["target_outbox"]
         name = segment_file_name(stream.variables["target_prefix"])
-        if not valid_segment_name(name):        # cannot happen: prefix checked
+        if not valid_segment_name(name):  # cannot happen: prefix checked
             diagnostic = f'segment name "{name}" rejected'
             return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
         temp_path = os.path.join(outbox, f".{name}")
@@ -268,11 +266,9 @@ class VideoWriteStoreForward(aiko.DataTarget):  # PipelineElement
         else:
             resolution = (image.shape[1], image.shape[0])
         fourcc = cv2.VideoWriter_fourcc(*str(format))
-        writer = cv2.VideoWriter(
-            temp_path, fourcc, float(frame_rate), resolution)
+        writer = cv2.VideoWriter(temp_path, fourcc, float(frame_rate), resolution)
         if not writer.isOpened():
-            diagnostic = f'cannot open video writer "{temp_path}" '  \
-                         f'({format} {resolution} {frame_rate} fps)'
+            diagnostic = f'cannot open video writer "{temp_path}" ({format} {resolution} {frame_rate} fps)'
             return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
 
         stream.variables["segment_writer"] = writer
@@ -291,26 +287,24 @@ class VideoWriteStoreForward(aiko.DataTarget):  # PipelineElement
         frames = stream.variables["segment_frames"]
         stream.variables["segment_writer"] = None
         writer.release()
-        if frames == 0:                         # nothing written: no segment
+        if frames == 0:  # nothing written: no segment
             try:
                 os.remove(temp_path)
             except OSError:
                 pass
             return
-        self._repair_segment(temp_path)         # before it is visible
+        self._repair_segment(temp_path)  # before it is visible
         final_path = os.path.join(stream.variables["target_outbox"], name)
-        os.replace(temp_path, final_path)       # appears complete, at once
+        os.replace(temp_path, final_path)  # appears complete, at once
         size = os.path.getsize(final_path)
         self._segments_written += 1
         now = utc_now()
-        self.ec_producer.update(
-            "segments_written", str(self._segments_written))
+        self.ec_producer.update("segments_written", str(self._segments_written))
         self.ec_producer.update("last_segment_utc", now)
         self.ec_producer.update("segment", "-")
-        self.logger.info(
-            f"{self.my_id()}: segment {name}: {frames} frames, {size} B")
+        self.logger.info(f"{self.my_id()}: segment {name}: {frames} frames, {size} B")
 
-# --------------------------------------------------------------------------- #
+    # --------------------------------------------------------------------------- #
 
     def _repair_segment(self, path):
         """Join a leading parameter-sets-only sample to the key frame.
@@ -322,13 +316,13 @@ class VideoWriteStoreForward(aiko.DataTarget):  # PipelineElement
         try:
             repaired = merge_leading_parameter_sets(path)
         except OSError as error:
-            self.logger.warning(
-                f"{self.my_id()}: segment not checked: {error}")
+            self.logger.warning(f"{self.my_id()}: segment not checked: {error}")
             return
         if repaired:
             self._segments_repaired += 1
-            self.ec_producer.update(
-                "segments_repaired", str(self._segments_repaired))
+            self.ec_producer.update("segments_repaired", str(self._segments_repaired))
+
+
 # Text segments ------------------------------------------------------------ #
 # TextCodec writes one frame per segment: a header line, then the frame's
 # text verbatim (UTF-8, line endings kept, a leading BOM removed).
@@ -343,15 +337,16 @@ class VideoWriteStoreForward(aiko.DataTarget):  # PipelineElement
 # segments, each with the same fields.  An empty text writes no segment.
 
 TEXT_HEADER = "#store_forward_text:0 "
-DEFAULT_MAX_SEGMENT_BYTES = 32 * 1024 * 1024   # the Actor refuses 64 MiB
+DEFAULT_MAX_SEGMENT_BYTES = 32 * 1024 * 1024  # the Actor refuses 64 MiB
 _EXTENSION_RE = re.compile(r"^[A-Za-z0-9]{1,8}$")
 
+
 class TextCodec(SegmentCodec):
-    def __init__(self, text_field="text", extension="csv", compress="none",
-                 max_segment_bytes=DEFAULT_MAX_SEGMENT_BYTES):
+    def __init__(
+        self, text_field="text", extension="csv", compress="none", max_segment_bytes=DEFAULT_MAX_SEGMENT_BYTES
+    ):
         if not _EXTENSION_RE.match(str(extension)):
-            raise ValueError(
-                f'segment_extension "{extension}" must be [A-Za-z0-9], 1 to 8')
+            raise ValueError(f'segment_extension "{extension}" must be [A-Za-z0-9], 1 to 8')
         if compress not in ("none", "gzip"):
             raise ValueError(f'compress "{compress}" must be none or gzip')
         if int(max_segment_bytes) < 1024:
@@ -394,11 +389,12 @@ class TextCodec(SegmentCodec):
         self._header = dict(header)
 
     def append(self, fields):
-        header = dict(self._header, text_field=self.text_field, fields={
-            name: value for name, value in fields.items()
-            if name != self.text_field})
-        line = TEXT_HEADER + json.dumps(
-            header, ensure_ascii=False, sort_keys=True, default=str)
+        header = dict(
+            self._header,
+            text_field=self.text_field,
+            fields={name: value for name, value in fields.items() if name != self.text_field},
+        )
+        line = TEXT_HEADER + json.dumps(header, ensure_ascii=False, sort_keys=True, default=str)
         with self._open(self._path, "w") as file:
             file.write(line + "\n")
             file.write(fields[self.text_field])
@@ -430,20 +426,19 @@ class TextCodec(SegmentCodec):
     def _parse_header(line):
         if not line.startswith(TEXT_HEADER) or not line.endswith("\n"):
             raise ValueError("no store_forward_text:0 header line")
-        header = json.loads(line[len(TEXT_HEADER):])
-        if not isinstance(header, dict)  \
-                or not isinstance(header.get("fields", {}), dict):
+        header = json.loads(line[len(TEXT_HEADER) :])
+        if not isinstance(header, dict) or not isinstance(header.get("fields", {}), dict):
             raise ValueError("header is not a JSON object with fields")
         return header
+
 
 def _text_codec(element):
     text_field, _ = element.get_parameter("text_field", "text")
     extension, _ = element.get_parameter("segment_extension", "csv")
     compress, _ = element.get_parameter("compress", "none")
-    max_bytes, _ = element.get_parameter(
-        "max_segment_bytes", DEFAULT_MAX_SEGMENT_BYTES)
-    return TextCodec(str(text_field), str(extension), str(compress),
-                     int(float(max_bytes)))
+    max_bytes, _ = element.get_parameter("max_segment_bytes", DEFAULT_MAX_SEGMENT_BYTES)
+    return TextCodec(str(text_field), str(extension), str(compress), int(float(max_bytes)))
+
 
 # --------------------------------------------------------------------------- #
 # TextWriteStoreForward: WriteStoreForward with TextCodec.
@@ -458,12 +453,14 @@ def _text_codec(element):
 # Inputs: the text field and every other field to carry, for example
 #         text, group, location, sensor
 
+
 class TextWriteStoreForward(WriteStoreForward):
     CODEC = _text_codec
 
     def __init__(self, context: aiko.ContextPipelineElement):
         context.set_protocol("text_write_store_forward:0")
         WriteStoreForward.__init__(self, context)
+
 
 # --------------------------------------------------------------------------- #
 # TextReadStoreForward: ReadStoreForward with TextCodec.  The reader takes
@@ -475,11 +472,13 @@ class TextWriteStoreForward(WriteStoreForward):
 #
 # Outputs: the writer's fields and "segment"
 
+
 class TextReadStoreForward(ReadStoreForward):
     CODEC = _text_codec
 
     def __init__(self, context: aiko.ContextPipelineElement):
         context.set_protocol("text_read_store_forward:0")
         ReadStoreForward.__init__(self, context)
+
 
 # --------------------------------------------------------------------------- #

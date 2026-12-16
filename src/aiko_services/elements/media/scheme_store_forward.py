@@ -10,11 +10,13 @@ import aiko_services as aiko
 
 __all__ = ["DataSchemeStoreForward"]
 
-_PREFIX_RE = re.compile(r"^[A-Za-z0-9_-]{0,32}$")   # "": no prefix
+_PREFIX_RE = re.compile(r"^[A-Za-z0-9_-]{0,32}$")  # "": no prefix
+
 
 def _directory(data_url):
     path = aiko.DataScheme.parse_url_path(data_url)
     return os.path.realpath(os.path.expanduser(path))
+
 
 # --------------------------------------------------------------------------- #
 # parameter: "data_targets" names the outbox directory that a
@@ -41,15 +43,14 @@ def _directory(data_url):
 # rejected/.  The scheme checks both directories, asks the element for its
 # SegmentReader and starts the frame generator at "rate" polls per second
 
+
 class DataSchemeStoreForward(aiko.DataScheme):
-    def create_sources(self,
-        stream, data_sources, frame_generator=None, use_create_frame=True):
+    def create_sources(self, stream, data_sources, frame_generator=None, use_create_frame=True):
 
         element = self.pipeline_element
         factory = stream.variables.get("store_forward_reader_factory")
         if factory is None or frame_generator is None:
-            diagnostic = "store_forward:// sources need a ReadStoreForward "  \
-                         "element, for example TextReadStoreForward"
+            diagnostic = "store_forward:// sources need a ReadStoreForward element, for example TextReadStoreForward"
             return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
 
         inbox = _directory(data_sources[0])
@@ -64,12 +65,9 @@ class DataSchemeStoreForward(aiko.DataScheme):
         if not work_directory:
             diagnostic = 'store_forward:// sources need "work_directory"'
             return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
-        work_directory = os.path.realpath(
-            os.path.expanduser(str(work_directory)))
-        if work_directory == inbox  \
-                or work_directory.startswith(inbox + os.sep):
-            diagnostic = f'work_directory "{work_directory}" must be '  \
-                         f'outside the inbox "{inbox}"'
+        work_directory = os.path.realpath(os.path.expanduser(str(work_directory)))
+        if work_directory == inbox or work_directory.startswith(inbox + os.sep):
+            diagnostic = f'work_directory "{work_directory}" must be outside the inbox "{inbox}"'
             return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
 
         rate, _ = element.get_parameter("rate", 1.0)
@@ -106,8 +104,7 @@ class DataSchemeStoreForward(aiko.DataScheme):
         prefix, _ = self.pipeline_element.get_parameter("segment_prefix", "")
         prefix = "" if prefix is None else str(prefix)
         if not _PREFIX_RE.match(prefix):
-            diagnostic =  \
-                f'segment_prefix "{prefix}" must be [A-Za-z0-9_-], 32 max'
+            diagnostic = f'segment_prefix "{prefix}" must be [A-Za-z0-9_-], 32 max'
             return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
 
         stream.variables["target_outbox"] = path
@@ -116,6 +113,7 @@ class DataSchemeStoreForward(aiko.DataScheme):
         if ec_producer:
             ec_producer.update("outbox", path)
         return aiko.StreamEvent.OKAY, {}
+
 
 aiko.DataScheme.add_data_scheme("store_forward", DataSchemeStoreForward)
 

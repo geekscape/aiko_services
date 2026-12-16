@@ -13,27 +13,28 @@ from typing import Tuple
 
 import aiko_services as aiko
 
-__all__ = ["RESULTS", "TextFrames", "TextSink", "do_results_initialize",
-           "frame_text"]
+__all__ = ["RESULTS", "TextFrames", "TextSink", "do_results_initialize", "frame_text"]
 
 RESULTS = {}
 _run_id = 0
+
 
 def do_results_initialize():
     global _run_id
     _run_id += 1
     RESULTS.clear()
-    RESULTS.update({"run_id": _run_id, "frames": [], "stopped": False,
-                    "watchdog": False})
+    RESULTS.update({"run_id": _run_id, "frames": [], "stopped": False, "watchdog": False})
     return RESULTS
 
+
 do_results_initialize()
+
 
 def frame_text(index):
     """Text for frame "index": two comma-separated rows, CRLF line endings."""
 
-    return (f"2024-09-01T0{index}:00:00Z,{index},20.5\r\n"
-            f"2024-09-01T0{index}:30:00Z,{index},21.0\r\n")
+    return f"2024-09-01T0{index}:00:00Z,{index},20.5\r\n2024-09-01T0{index}:30:00Z,{index},21.0\r\n"
+
 
 class TextFrames(aiko.PipelineElement):
     def __init__(self, context):
@@ -51,15 +52,16 @@ class TextFrames(aiko.PipelineElement):
         if index >= int(frame_count):
             return aiko.StreamEvent.STOP, {"diagnostic": "frames done"}
         stream.variables["text_frames_index"] = index + 1
-        return aiko.StreamEvent.OKAY, {"text": frame_text(index),
-            "group": "group A", "location": "room 1",
-            "sensor": "thermometer"}
+        return aiko.StreamEvent.OKAY, {
+            "text": frame_text(index),
+            "group": "group A",
+            "location": "room 1",
+            "sensor": "thermometer",
+        }
 
-    def process_frame(self, stream, text, group, location,
-                      sensor) -> Tuple[aiko.StreamEvent, dict]:
-        return aiko.StreamEvent.OKAY, {"text": text,
-            "group": group,
-            "location": location, "sensor": sensor}
+    def process_frame(self, stream, text, group, location, sensor) -> Tuple[aiko.StreamEvent, dict]:
+        return aiko.StreamEvent.OKAY, {"text": text, "group": group, "location": location, "sensor": sensor}
+
 
 class TextSink(aiko.PipelineElement):
     def __init__(self, context):
@@ -74,8 +76,7 @@ class TextSink(aiko.PipelineElement):
         self.watchdog_armed = True
         return aiko.StreamEvent.OKAY, {}
 
-    def process_frame(self, stream, text, sensor)  \
-            -> Tuple[aiko.StreamEvent, dict]:
+    def process_frame(self, stream, text, sensor) -> Tuple[aiko.StreamEvent, dict]:
         if self.run_id == RESULTS["run_id"]:
             RESULTS["frames"].append({"text": text, "sensor": sensor})
             expected, _ = self.get_parameter("expected", 0)
