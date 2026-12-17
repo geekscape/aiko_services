@@ -497,7 +497,12 @@ class PipelineElementImpl(PipelineElement):
             period_counter = 0
             start_time = time.monotonic()
 
-            while stream.state == StreamState.RUN:
+        # Loop on all of the "working" StreamStates, not only RUN.
+        # The Pipeline thread sets StreamState.DROP_FRAME or NO_FRAME on the
+        # shared Stream while processing a frame that this thread generated.
+        # Testing only for RUN made that transient state stop the generator,
+        # which silently ended the Stream.  See GitHub Issue #62
+            while stream.state in _STREAM_STATE_WORKING:
             # TODO: 2024-12-11: Throttle "frame_generator" when "rate" is None
             # TODO: Create "event.py:get_mailbox_queue()", "size" and "throttle"
                 if not rate or rate == 0:
@@ -1404,6 +1409,11 @@ class PipelineImpl(Pipeline):
                             header, f"{diagnostic}\n{traceback.format_exc()}")
 
         finally:
+        # DROP_FRAME and NO_FRAME describe this frame, not the Stream, so
+        # revert them once the frame is complete.  Only ERROR and STOP
+        # persist.  See GitHub Issue #62
+            if stream.state in [StreamState.DROP_FRAME, StreamState.NO_FRAME]:
+                stream.set_state(StreamState.RUN)
         # If not _WINDOWS, then always remove the cached Stream Frame
             if not _WINDOWS and stream.frame_id in stream.frames:
                 del stream.frames[stream.frame_id]

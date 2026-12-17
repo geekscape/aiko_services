@@ -13,7 +13,7 @@ source:
 related: [design_overview, pipeline, pipeline_element, parameters, lease,
   event]
 version: "0.6"
-last_updated: 2026-08-01
+last_updated: 2026-09-01
 ---
 
 # Stream
@@ -240,11 +240,24 @@ do not need an explicit `create_stream`.
   logs and calls `destroy_stream()` immediately (guarded against
   recursion when already inside `destroy_stream()`). `DROP_FRAME` /
   `NO_FRAME` set transient states that revert to `RUN`.
-- **`Stream.set_state()`** intends to prevent downgrades out of `ERROR`
-  and `STOP`. But its `if / if-else` structure means that any state
-  other than `STOP` falls into the final `else`, and is assigned
-  unconditionally. Thus `RUN` can overwrite `ERROR`. This is a suspected
-  bug. Treat the guards as intent, not as implemented behavior.
+- **Transient states describe one Frame, not the Stream.**
+  `_process_frame_common()` sets `DROP_FRAME` / `NO_FRAME` back to `RUN`
+  in its `finally` block, and `_create_frames_generator()` loops while
+  the state is any of `RUN | NO_FRAME | DROP_FRAME`. Both are necessary,
+  because the frame-generator thread and the Pipeline thread read the
+  same `Stream.state`. Before this fix, one dropped Frame stopped the
+  frame-generator thread, and the Stream made no more Frames and no
+  diagnostic (GitHub Issue #62, regression-tested by
+  `tests/unit/test_stream_drop_frame.py` and
+  `tests/subsystem/test_media_sample.py`). A `DROP_FRAME` also ends the
+  graph walk for that Frame, so a later element cannot mask the defect.
+  A `NO_FRAME` does not end the graph walk, and shows the defect only
+  from the last element of the graph.
+- **`Stream.set_state()`** keeps `ERROR` and `STOP` as final states. A
+  later state does not replace them, except that `ERROR` replaces `STOP`.
+  Thus a frame-generator thread that sets `RUN` does not restart a Stream
+  that another thread stopped (tested by
+  `tests/unit/test_stream_state.py`).
 - **`destroy_stream(graceful=True)`** re-posts itself with a 3-second
   delay while `stream.frames` is non-empty. The
   `_destroy_stream_exit_` parameter turns a matching Stream's
@@ -278,16 +291,21 @@ do not need an explicit `create_stream`.
   behavior for both local and remote cases across
   `_create_frame_generator()`, `create_stream()`,
   `_process_frame_common()` and `destroy_stream()`. On generator
-  `StreamEvent.ERROR`, destroy the Stream immediately (FIX note).
-- `Stream.set_state()` downgrade guard appears ineffective (see
-  Implementation notes).
+  `StreamEvent.ERROR`, destroy the Stream immediately (FIX note). The
+  local `DROP_FRAME` and `NO_FRAME` cases of
+  `_create_frame_generator()` and `_process_frame_common()` are done
+  (GitHub Issue #62). The remote cases are not.
 - The sliding-windows protocol (`--windows`) for distributed Streams —
   cached Frames, `process_frame_response()` resume, remote
   `create_stream` fan-out — is experimental and off by default.
-- Testing: `tests/unit/test_stream_event.py` and `test_stream_lock.py`
-  cover specific regressions. Their own To Do lists call for systematic
-  OKAY/STOP/ERROR coverage across all four lifecycle functions and
-  consolidation of the overlap between the two test files.
+- Testing: `tests/unit/test_stream_event.py`, `test_stream_lock.py` and
+  `test_stream_drop_frame.py` cover specific regressions.
+  `tests/unit/test_stream_state.py` covers the StreamEvent to
+  StreamState mapping, and `tests/subsystem/test_media_sample.py`
+  covers the same behavior with the shipped media PipelineElements.
+  Their own To Do lists call for systematic OKAY/STOP/ERROR coverage
+  across all four lifecycle functions and consolidation of the overlap
+  between the test files.
 
 ## Related concepts
 

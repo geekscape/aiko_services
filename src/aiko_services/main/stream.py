@@ -92,11 +92,14 @@ class Stream:
     def __post_init__(self):
         self.lock = Lock(f"{__name__}_{self.stream_id}")
 
+# StreamState.ERROR and STOP are final: a later state does not replace
+# them, except that ERROR replaces STOP.  Thus a frame_generator() thread
+# that sets RUN does not restart a Stream that another thread stopped
+
     def set_state(self, state):
-        if state == StreamState.ERROR and self.state > StreamState.ERROR:
-            self.state = state
-        if state == StreamState.STOP and self.state > StreamState.STOP:
-            self.state = state
+        if self.state in (StreamState.ERROR, StreamState.STOP):
+            if state == StreamState.ERROR:
+                self.state = state
         else:
             self.state = state
 

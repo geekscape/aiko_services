@@ -6,6 +6,21 @@ Every substantive change appends an entry under its date heading
 This journal begins at the constitution's first public release. The
 pre-publication history is maintained privately.
 
+## 2026-12-18
+
+- **Creation** — [adr/ADR-030_StoreForwardDesignCriteria.md](adr/ADR-030_StoreForwardDesignCriteria.md):
+  the StoreForward design criteria DC1 to DC4, the `store_state` option and the MQTT transport
+  with an answer after the apply. Number claimed in the registry in the same change. Directed
+  and approved by the project lead.
+- **Update** — [p_00_DesignPrinciples.md](p_00_DesignPrinciples.md): P13 amended. A remote
+  MQTT server can carry the StoreForward transport, because the data stays on the edge disk
+  until the receiver answers. [t_03_IdentifierGlossary.md](t_03_IdentifierGlossary.md) and
+  [g_03_AgentContext.md](g_03_AgentContext.md) refer to the amendment.
+- **Update** — [g_03_AgentContext.md](g_03_AgentContext.md): the sharp edge
+  "`Stream.set_state()` can downgrade ERROR to RUN" is removed, because the fix makes `ERROR`
+  and `STOP` final. A new sharp edge: a `StreamEvent.ERROR` from any PipelineElement destroys
+  the Stream. [e_06_TestingStrategy.md](e_06_TestingStrategy.md) records the fix.
+
 ## 2026-11-24
 
 - **Creation** — [adr/ADR-029_UnreliableLinksStoreForward.md](adr/ADR-029_UnreliableLinksStoreForward.md):

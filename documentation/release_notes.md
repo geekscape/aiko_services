@@ -8,7 +8,7 @@ audience: [developers, end-users]
 status: operational
 ste: false
 version: "0.8-dev"
-last_updated: 2026-11-02
+last_updated: 2026-12-18
 ---
 
 # Aiko Services release notes
@@ -409,7 +409,44 @@ remote callers are unaffected.  For Python code:
   run is also 8 % faster on macOS.  *AIKO_TEST_REPORT_LEAKS=1* lists the
   tests that leave registrations behind
 
+* New *test_stream_drop_frame.py* is the regression test of GitHub
+  Issue #62.  Each of its tests asserts that the frame generator did not
+  stop.  A watchdog timer bounds each test, so a regression fails the
+  test and does not stop the test suite.  New *test_stream_state.py*
+  covers the StreamEvent to StreamState mapping and the transient-or-final
+  classification of the states
+
+* New *src/aiko_services/tests/subsystem/* directory for the test type
+  that the testing strategy calls "Pipeline and elements together".  Its
+  *test_media_sample.py* runs the *VideoSample* and *TextSample*
+  PipelineElements in a Pipeline of the same shape as GitHub Issue #62.
+  That Pipeline needs no camera, no display and no video file.  These
+  tests skip when the *opencv-python* package is absent, because
+  *aiko_services.elements.media* does not import without it
+
+* New *src/aiko_services/tests/elements.py* supplies the *FrameSource*,
+  *FrameFilter* and *FrameSink* PipelineElements that the unit tests and
+  the subsystem tests share.  *FrameSource* and *FrameSink* read their
+  port name and port type from their own PipelineDefinition.  Thus one
+  pair of PipelineElements tests any other PipelineElement
+
 ### Bug Fixes
+
+* *Stream.set_state()* keeps *StreamState.ERROR* and *StreamState.STOP*
+  as final states.  Before, its *if / if-else* chain assigned each state
+  except *STOP*, so *RUN* replaced *ERROR* and *STOP*.  Thus a
+  frame-generator thread that set *RUN* restarted a Stream that another
+  thread had stopped.  Now a later state does not replace them, except
+  that *ERROR* replaces *STOP*.  New tests in *test_stream_state.py*
+
+* A PipelineElement that returns *StreamEvent.DROP_FRAME* or
+  *StreamEvent.NO_FRAME* no longer stops the Stream.  These two
+  StreamStates describe one Frame, but the frame-generator thread and
+  the Pipeline thread read the same *Stream.state*.  Thus the first
+  dropped Frame stopped the frame-generator thread.  The Pipeline then
+  made no more Frames and no diagnostic, and it waited for the Stream
+  Lease to expire.  This stopped each Pipeline that samples frames, for
+  example *VideoSample* and *TextSample* (GitHub Issue #62)
 
 * A Registrar now probes a primary that the retained bootstrap topic
   announces, before it becomes a secondary.  A retained *(primary found

@@ -398,7 +398,7 @@ broker needed — complements the golden-trace thesis rather than replacing
 it): parser `generate()`/`parse()` round-trips and canonical forms.
 `Services.filter_by_attributes()`. The EC sync protocol. Actor mailbox
 ordering and delayed-message timing (virtual clock). `Stream.set_state()`
-downgrade guards (currently buggy). `dir_base_name()` tables.
+downgrade guards (fixed and tested 2026-12-18). `dir_base_name()` tables.
 utc_iso8601 conversions (two functions are broken today and tests would
 have caught both). Graph cycle handling. Configuration.py's header even
 contains a ready-made "To Do: Tests" scenario list.
@@ -407,7 +407,7 @@ contains a ready-made "To Do: Tests" scenario list.
 during the audit): `process.py remove_message_handler()` binary-topic
 branch. `process.py` Service-id reuse after `remove_service()`.
 `process.py topic_matcher()` divergence from MQTT wildcard semantics.
-`Stream.set_state()` ERROR-downgrade. Avro validation return
+`Stream.set_state()` ERROR-downgrade (fixed 2026-12-18). Avro validation return
 discarded in `parse_pipeline_definition()`. ECProducer f-string incremental
 encoding compared with `generate()` snapshots. `event.py remove_timer_handler()`
 wrong-timer removal. Lifecycle re-entry spawning duplicate client fleets.

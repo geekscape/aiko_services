@@ -212,9 +212,11 @@ self.run_hook(HOOK_NAME, lambda: {"k": v})           # framework fires it
 - **P13 (ADR-029):** data that must not be lost crosses an unreliable link (WAN, cellular,
   Wi-Fi, between sites, to a cloud) only through StoreForward (`SegmentStoreForward` and the
   `store_forward://` elements). An edge process must start and keep working with no remote MQTT
-  server or Registrar (`process.run(mqtt_connection_required=False)`). Remote PipelineElements
-  and remote Streams over MQTT are at-most-once, with no promise of robustness: do not design
-  a data path across an unreliable link on them. Claim only the robustness that tests of link
+  server or Registrar (`process.run(mqtt_connection_required=False)`). A remote MQTT server
+  can carry the StoreForward transport, because the data stays on the edge disk until the
+  receiver answers (ADR-030). Remote PipelineElements and remote Streams over MQTT are
+  at-most-once, with no promise of robustness: do not design a data path across an
+  unreliable link on them. Claim only the robustness that tests of link
   failure show.
 - Public method names become wire commands. Keep them S-expression-friendly (positional args, or
   a single trailing dict). Do **not** use return values to send data across the wire.
@@ -300,8 +302,11 @@ aiko_registrar  aiko_dashboard  aiko_pipeline  aiko_process  aiko_hyperspace   #
   exactly one extra level, and `+` compares only the first and last tokens (`a/+/c` also
   matches `a/x/y/c`). Subscriptions use real MQTT semantics. Thus dispatch can drop
   deliveries or over-match them.
-- **`Stream.set_state()` can downgrade ERROR to RUN** — the `if / if-else` chain makes the
-  do-not-downgrade guards ineffective (the correct form is `if/elif`).
+- **A `StreamEvent.ERROR` from any PipelineElement destroys the Stream** —
+  `_process_stream_event()` calls `destroy_stream()` at once. A DataSource frame generator
+  then stops, and the process continues with no Stream and no new Frames. For a fault in one
+  Frame (for example, a database error that the next try can clear), return
+  `StreamEvent.DROP_FRAME` and log the fault. Return `ERROR` only when the Stream must end.
 - **Never write `self.share[…]` directly** — always use `ec_producer.update()`. Direct writes
   (`ActorImpl.run()` "running", `PipelineImpl.set_parameter()`) are invisible to remote
   observers and the Dashboard.
