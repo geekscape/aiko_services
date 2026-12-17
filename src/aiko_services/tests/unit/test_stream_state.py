@@ -17,14 +17,9 @@
 # - StreamState.ERROR and STOP are final.  They stop the frame_generator()
 #
 # GitHub Issue #62 was a break of the first rule and the second rule, see
-# "test_stream_drop_frame.py"
-#
-# To Do
-# ~~~~~
-# - Test "Stream.set_state()" downgrade guards, which are ineffective today:
-#   the "if / if-else" chain assigns any state that is not STOP.  Thus RUN
-#   overwrites ERROR.  See "documentation/concepts/stream.md" and the
-#   testing reality audit of "e_06_TestingStrategy" §9
+# "test_stream_drop_frame.py".  "Stream.set_state()" keeps the third rule:
+# a later state does not replace ERROR or STOP, except that ERROR replaces
+# STOP
 
 from aiko_services.main.pipeline import _STREAM_STATE_WORKING
 from aiko_services.main.stream import (
@@ -92,3 +87,36 @@ def test_process_stream_event_maps_transient_events():
     for stream_event, stream_state in expected.items():
         assert pipeline._process_stream_event(
             "FrameSource", stream, stream_event, {}) == stream_state
+
+# --------------------------------------------------------------------------- #
+# "Stream.set_state()": StreamState.ERROR and STOP are final.  Before the
+# fix, its "if / if-else" chain assigned every state except STOP, so RUN
+# replaced ERROR and STOP.  Then a frame_generator() thread that set RUN
+# restarted a Stream that another thread had stopped
+
+ALL_STATES = [StreamState.RUN, StreamState.NO_FRAME, StreamState.DROP_FRAME,
+              StreamState.STOP, StreamState.ERROR, StreamState.USER]
+
+def test_set_state_working_states_change():
+    stream = Stream()
+    for stream_state in [StreamState.NO_FRAME, StreamState.DROP_FRAME,
+                         StreamState.RUN, StreamState.USER, StreamState.RUN]:
+        stream.set_state(stream_state)
+        assert stream.state == stream_state
+
+def test_set_state_error_is_final():
+    for stream_state in ALL_STATES:
+        stream = Stream()
+        stream.set_state(StreamState.ERROR)
+        stream.set_state(stream_state)
+        assert stream.state == StreamState.ERROR  # negative fact: no change
+
+def test_set_state_stop_is_final_except_error():
+    for stream_state in ALL_STATES:
+        stream = Stream()
+        stream.set_state(StreamState.STOP)
+        stream.set_state(stream_state)
+        if stream_state == StreamState.ERROR:
+            assert stream.state == StreamState.ERROR
+        else:
+            assert stream.state == StreamState.STOP  # negative fact

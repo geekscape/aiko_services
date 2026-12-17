@@ -253,11 +253,11 @@ do not need an explicit `create_stream`.
   graph walk for that Frame, so a later element cannot mask the defect.
   A `NO_FRAME` does not end the graph walk, and shows the defect only
   from the last element of the graph.
-- **`Stream.set_state()`** intends to prevent downgrades out of `ERROR`
-  and `STOP`. But its `if / if-else` structure means that any state
-  other than `STOP` falls into the final `else`, and is assigned
-  unconditionally. Thus `RUN` can overwrite `ERROR`. This is a suspected
-  bug. Treat the guards as intent, not as implemented behavior.
+- **`Stream.set_state()`** keeps `ERROR` and `STOP` as final states. A
+  later state does not replace them, except that `ERROR` replaces `STOP`.
+  Thus a frame-generator thread that sets `RUN` does not restart a Stream
+  that another thread stopped (tested by
+  `tests/unit/test_stream_state.py`).
 - **`destroy_stream(graceful=True)`** re-posts itself with a 3-second
   delay while `stream.frames` is non-empty. The
   `_destroy_stream_exit_` parameter turns a matching Stream's
@@ -295,8 +295,6 @@ do not need an explicit `create_stream`.
   local `DROP_FRAME` and `NO_FRAME` cases of
   `_create_frame_generator()` and `_process_frame_common()` are done
   (GitHub Issue #62). The remote cases are not.
-- `Stream.set_state()` downgrade guard appears ineffective (see
-  Implementation notes).
 - The sliding-windows protocol (`--windows`) for distributed Streams —
   cached Frames, `process_frame_response()` resume, remote
   `create_stream` fan-out — is experimental and off by default.

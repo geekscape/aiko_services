@@ -432,6 +432,13 @@ remote callers are unaffected.  For Python code:
 
 ### Bug Fixes
 
+* *Stream.set_state()* keeps *StreamState.ERROR* and *StreamState.STOP*
+  as final states.  Before, its *if / if-else* chain assigned each state
+  except *STOP*, so *RUN* replaced *ERROR* and *STOP*.  Thus a
+  frame-generator thread that set *RUN* restarted a Stream that another
+  thread had stopped.  Now a later state does not replace them, except
+  that *ERROR* replaces *STOP*.  New tests in *test_stream_state.py*
+
 * A PipelineElement that returns *StreamEvent.DROP_FRAME* or
   *StreamEvent.NO_FRAME* no longer stops the Stream.  These two
   StreamStates describe one Frame, but the frame-generator thread and
