@@ -11,7 +11,7 @@ related: [e_00_TransitionPlan, p_01_PrinciplesGovernance,
   a_00_ArchitectureReview_2026-06, adr/ADR-021_SynthesizedDefaultInit,
   adr/ADR-022_CompositionBoundary, adr/ADR-023_GuardedEvalDefaultDeny,
   adr/ADR-029_UnreliableLinksStoreForward]
-last_updated: 2026-11-24
+last_updated: 2026-12-18
 ---
 
 # Aiko Services — Framework Design Principles
@@ -379,7 +379,7 @@ externally-reachable surface.
 
 ## P13. Unreliable links are crossed by StoreForward. The edge never depends on a remote broker
 
-*(Adopted 2026-11-24, ADR-029.)*
+*(Adopted 2026-11-24, ADR-029.)* *(Amended 2026-12-18, ADR-030.)*
 
 **Rule.** Data that crosses a link that is not always available goes through StoreForward.
 Examples of such links are a WAN, cellular, Wi-Fi, satellite, a link between sites and a link
@@ -393,6 +393,11 @@ to a cloud. StoreForward means four things:
 An edge Service, Actor, Agent, PipelineElement or Pipeline does its work with no remote MQTT
 server, remote Registrar or other remote service. A broker and Registrar local to the site are
 for discovery and visibility. The data path never needs them across the link.
+
+*Amendment (2026-12-18, ADR-030):* a remote MQTT server can carry the StoreForward transport.
+The data path does not depend on it: the data stays on the edge disk until the receiver
+answers that it applied the data. An outage of the server or of the link delays the data, and
+loses none. The edge process still starts and works with no MQTT server.
 
 StoreForward is a layer with its own protocol: segments, a sequence for each writer, segment
 states, and commit and acknowledgment messages. The transport below it is chosen for the
@@ -536,6 +541,9 @@ section or critique U/S number) so that a future reader can reconstruct *why* ea
 
 ## Change log
 
+- **2026-12-18** — P13 amended (directed and approved by the project lead, ADR-030). A
+  remote MQTT server can carry the StoreForward transport. The data stays on the edge disk
+  until the receiver answers that it applied the data.
 - **2026-11-24** — **P13 adopted** (directed and approved by the project lead, ADR-029): data
   that crosses a link that is not always available goes through StoreForward. An edge
   process does its work with no remote MQTT server, Registrar or other remote service. A
