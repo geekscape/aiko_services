@@ -322,7 +322,12 @@ class DashboardFrame(FrameCommon, asciimatics_Frame):
                 self._update_ecproducer_variable(
                     self.selected_service[0], variable_name, text_box.value[0])
 
+        # With no Service selected, e.g. no Registrar, the pane has no rows
+        # and asciimatics calls "on_select" with a value of None
         row = self._service_widget.value
+        if not self.selected_service or row is None  \
+                or row >= len(self._service_widget.options):
+            return
         variable = self._service_widget.options[row]
         variable_name = variable[0][0]
         if len(variable_name) > 0:

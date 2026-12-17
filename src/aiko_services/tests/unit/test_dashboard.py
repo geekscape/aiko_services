@@ -450,6 +450,24 @@ def test_enter_with_nothing_selected_does_nothing():
 
     assert selection.raised is None
 
+# Enter, on the Shared variable pane --------------------------------------- #
+#
+# With no Registrar there is no Service, so the pane has no rows and its
+# value is None.  Enter there raised TypeError and ended the Dashboard
+
+@pytest.mark.parametrize("value, options", [
+    (None, []),             # no rows at all
+    (3, [((("", ""),), 0)]),  # a row that has since gone
+])
+def test_enter_on_an_empty_variable_pane_does_nothing(value, options):
+    frame = SimpleNamespace(
+        selected_service=None,
+        _service_widget=SimpleNamespace(value=value, options=options))
+    dashboard.DashboardFrame._on_select_variable(frame)
+
+    frame.selected_service = ("topic", "name", "protocol", "mqtt", "owner")
+    dashboard.DashboardFrame._on_select_variable(frame)
+
 # Following a reference from one page to another --------------------------- #
 #
 # A page calls "select_service()" to show another Service, which is how
