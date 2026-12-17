@@ -2,7 +2,8 @@
 title: Provision a host to run Aiko Services 24 hours a day
 description: The sequence that turns a new host — a cloud instance or a
   physical edge computer — into one that runs the ProcessManager, its
-  Actors and an application, and the de-clone step a copy must not skip
+  Actors and an application; the network rules an edge computer needs;
+  and the de-clone step a copy must not skip
 type: how-to
 audience: [project-lead, developers, ai-coding-agents]
 status: work-in-progress
@@ -13,104 +14,212 @@ source:
   - src/aiko_services/main/daemon_supervisor/ReadMe.md
   - src/aiko_services/actors/power_manager/ReadMe.md
 related: [../concepts/process_manager, ../concepts/dashboard_plugin]
-last_updated: 2026-11-20
+last_updated: 2026-12-03
 ---
 
 # Provision a host to run Aiko Services 24 hours a day
 
-This is the order in which a host is built, and the reason for each step.
-It is written from the hosts that run it, and each step names what proves
-that it worked. The last section lists what a host is, as data, for a
-port to a declarative system such as NixOS.
+This document is the order in which a host is built, the reason for each
+step, and the check that proves each step worked. It is written from
+hosts that run it. Every host is built from the repositories, not copied,
+has an identity of its own, and runs the ProcessManager as its one
+service. The last sections list what a backup must hold and what a host
+is, as data, for a port to a declarative system such as NixOS.
 
-A deployment has its own names, addresses and keys. **None of them are in
-this document**, because this repository is public. Keep them in a
-private note beside it.
+A deployment has its own names, addresses and keys. **None of them are
+in this document**, because this repository is public. Keep them in a
+private runbook that cites this document's step numbers.
 
-## What a host is
+## Kinds of host
 
-The same sequence builds every kind, with different answers at each
-step. The kind decides which steps apply, not what order they come in.
+One sequence builds every kind of host. The kind decides which steps
+apply, not their order.
 
-| Kind | Example | Which steps |
+| Kind | Example | Steps |
 |---|---|---|
-| A developer's own computer | a laptop | 4 to 7, and usually no hardware |
-| A home or office server | a small always-on machine | 1 to 8 |
-| An edge single-board computer | a Raspberry Pi on a vehicle | **All of them.** This is the demanding case |
-| A cloud instance | a virtual host at a provider | 1, 2, 5, 7, 8. There is no bus and no panel, and the identity step is the provider's |
+| Developer's computer | A laptop | 4 to 7; usually no hardware and no service |
+| Home or office server | A small always-on computer | 1 to 8 |
+| Edge single-board computer | A Raspberry Pi on a vehicle | **All.** This document is written from this case |
+| Cloud instance | A virtual host at a provider | 1, 2, 5 to 8. No bus, no panel; the provider makes the identity |
 
-The edge computer is the one this document is written from, because it
-needs every step. A cloud instance skips the hardware and the power
-manager. A laptop usually skips the service as well, and runs the
-ProcessManager by hand.
+Two things are the same for every kind. The host has an identity that no
+other host has. And the ProcessManager is the one thing the operating
+system starts: everything else is an entry in its definition.
 
-**Two things are the same for every kind.** The host is its own machine,
-with an identity nothing else has. And the ProcessManager is the one
-thing the operating system starts: everything else is an entry in its
-definition.
+## Build each host; do not copy one
 
-## Before the first boot
+Build each new host with this procedure, from `master` and from the
+application's main branch. Do not copy the storage of a running host.
 
-| | |
-|---|---|
-| Operating system | Raspberry Pi OS, 64-bit, Debian 13 (trixie) |
-| Storage | A USB SSD, which is faster and lasts longer than a card |
-| Account | One account for the application, and one for development |
-
-A Raspberry Pi 5 that boots from USB needs `usb_max_current_enable=1` in
-`/boot/firmware/config.txt`. On a Pi 4 that line is inert, and it does no
-harm to leave it in a shared configuration.
-
-## Build each host, do not copy one
-
-Build each new host from this procedure, and pull the code from `master`
-and from the application's main branch. Do not copy the storage of a
-host that runs.
-
-- A built host has the latest code, and no identity of another host.
+- A built host has the current code and no identity of another host.
 - Each defect found during a build becomes a step in this document, so
-  the next build does not find it again.
+  the next build does not meet it.
 - A copy carries the old host's identity, keys, queue and local changes.
   Step 1 removes the identity. Nothing removes the rest.
 
 A copy is correct in one case only: to reuse storage that already holds
-a built host, for a new host name. Then step 1 is mandatory.
+a built host, under a new host name. Step 1 is then mandatory.
+
+## Before the first boot
+
+| Item | Value |
+|---|---|
+| Operating system | Raspberry Pi OS Lite, 64-bit, Debian 13 (trixie) |
+| Board | Raspberry Pi 4 Model B or Raspberry Pi 5. Every step applies to both |
+| Storage | A USB SSD: faster, and longer-lived, than a memory card |
+| Accounts | One account for the application, one for development |
+| Imager settings | Host name, SSH, the Wi-Fi country, and a Wi-Fi network to reach the host on |
+
+A Raspberry Pi 5 that boots from USB needs `usb_max_current_enable=1` in
+`/boot/firmware/config.txt`. Put it in a `[pi5]` section: a Raspberry
+Pi 4 ignores that section, so one `config.txt` serves both boards.
+
+**Attach one bootable disk only.** With a second bootable disk attached,
+the board can start from the other disk at the next restart. The host
+then has another identity, other accounts and other network profiles,
+and nothing on the console says so. Before each change to a host,
+confirm the root file system: `findmnt -n -o SOURCE /`.
 
 ## 1. De-clone, before the host meets a network
 
 **Do this first on any host copied from another host's storage.** A copy
-carries the original's identity, and two hosts that share it cannot both
-be on one network.
+carries the original's identity, and two hosts with one identity cannot
+share a network.
 
 ```bash
-sudo scripts/host_declone.sh --show        # it changes nothing
+sudo scripts/host_declone.sh --show        # changes nothing
 sudo scripts/host_declone.sh --confirm
 sudo reboot
 ```
 
-Four things are per-host, and a copy keeps all four: `/etc/machine-id`,
-the SSH host keys, `/var/lib/NetworkManager/secret_key`, and the D-Bus
-machine id that usually links to the first. NetworkManager derives the
-stable IPv6 interface identifier from the first and the third. So two
-copies take the same address, mDNS conflicts, and the host names trade
+A copy keeps four per-host values: `/etc/machine-id`, the SSH host keys,
+`/var/lib/NetworkManager/secret_key`, and the D-Bus machine id (usually a
+link to the first). NetworkManager derives the stable IPv6 interface
+identifier from the machine id and the secret key. Two copies therefore
+take the same address, mDNS conflicts, and the host names exchange
 places.
 
-Sharing the SSH host keys is worse than inconvenient. Every copy answers
-as the same host, so `known_hosts` cannot tell them apart, and a host
-that was substituted for another raises no warning.
+Shared SSH host keys are a security defect, not an inconvenience. Every
+copy answers as the same host, `known_hosts` cannot distinguish them,
+and a substituted host raises no warning.
 
-**Changing the hostname does not do this.** The hostname is what an
-operator sees. These four are what the network sees.
+**Changing the host name does not de-clone.** The host name is what an
+operator sees; these four values are what the network sees.
 
 *Proved by:* `--show` reports values that no other host has, and the
-host answers to its own name while a sibling is also running.
+host answers to its own name while a sibling runs.
 
-## 2. The host's own names
+## 2. Names and the network
 
-- The hostname.
+### 2.1 Names
+
+- The host name.
 - The access point SSID, where the host serves one. Name it after the
   host, so that an operator beside the machine knows which one it is.
-- The entry in whatever inventory records which host went where.
+- The entry in the inventory that records which host went where.
+
+### 2.2 Interface names
+
+Enable stable ("predictable") interface names: on-board Ethernet is
+`end0`, on-board Wi-Fi is `wlan0`, and a USB Wi-Fi adapter is
+`wlx<MAC>`. A person can then tell the adapters apart. The kernel names
+(`eth0`, `wlan0`, `wlan1`) follow the order of discovery, so with two
+Wi-Fi adapters `wlan0` and `wlan1` can exchange places between restarts.
+
+```bash
+sudo raspi-config nonint do_net_names 0    # Menu: Advanced Options > Network Interface Names
+sudo reboot
+```
+
+### 2.3 Connection profiles
+
+**Bind each NetworkManager profile to a stable interface name, not to a
+MAC address.** With stable names (2.2), an on-board adapter has the same
+name on every board, and a USB Wi-Fi adapter matches the pattern `wlx*`.
+The storage then moves to another board, or a USB adapter is replaced,
+with no network change. A MAC address binding survives neither: after
+such a move no profile matches, and the host has no network, the access
+point included. A name binding needs stable names; with kernel names
+two Wi-Fi adapters can exchange `wlan0` and `wlan1`.
+
+```bash
+sudo nmcli con add type wifi con-name <access point> ifname wlan0 ...
+sudo nmcli con add type ethernet con-name <camera network> ifname end0 ...
+sudo nmcli con add type wifi con-name <uplink> ssid <ssid> \
+  ifname "" match.interface-name "wlx*" ...      # any USB Wi-Fi adapter
+```
+
+To rebind an existing profile that carries a MAC address:
+
+```bash
+sudo nmcli con modify <profile> 802-11-wireless.mac-address "" \
+  connection.interface-name wlan0                # 802-3-ethernet.mac-address, end0 for Ethernet
+sudo nmcli con modify <uplink> 802-11-wireless.mac-address "" \
+  connection.interface-name "" match.interface-name "wlx*"
+```
+
+The changes apply at the next activation, so a live session is not
+dropped.
+
+**Stop NetworkManager making a DHCP-client profile for each Ethernet
+port** ("Wired connection 1"). It competes with a profile that serves
+the port:
+
+```bash
+printf '[main]\nno-auto-default=*\n' | \
+  sudo tee /etc/NetworkManager/conf.d/no-auto-default.conf
+```
+
+### 2.4 Networks the host serves
+
+A profile with `ipv4.method shared` gives the interface a fixed address
+and runs a DHCP server (`dnsmasq`) on it. An edge computer typically
+serves two such networks: an access point for people beside the machine,
+and a camera network on Ethernet.
+
+- **A served network must never face a router.** Connected to a home or
+  site network, its DHCP server gives other computers wrong addresses,
+  and the host gets none from the router.
+- **Fix the access point channel** (`wifi.band bg wifi.channel 1`; 6 and
+  11 also suit). In automatic mode the host can select channel 12 or 13,
+  which some clients cannot use.
+- **Reserve device addresses in `/etc/NetworkManager/dnsmasq-shared.d/`.**
+  Every shared profile's DHCP server reads the files there. A wildcard
+  on a vendor prefix gives a device the same address on every host,
+  without a per-device entry, when a network holds one device of that
+  vendor:
+
+  ```
+  dhcp-host=<vendor prefix>:*:*:*,<address>
+  ```
+
+### 2.5 File modes
+
+The development account's umask can be `0077`. A file made with
+`sudo tee` is then readable by root only. NetworkManager runs as root,
+so the file works, but a person cannot read it to check it. Give each
+configuration file that holds no secret mode 644:
+
+```bash
+sudo chmod 644 /etc/NetworkManager/conf.d/*.conf /etc/NetworkManager/dnsmasq-shared.d/*
+```
+
+Profiles in `/etc/NetworkManager/system-connections/` stay mode 600:
+they hold passphrases.
+
+### 2.6 Changing the network of a remote host
+
+**Make each change over a path that the change does not affect,** and
+test the new path before a restart depends on it. Change a Wi-Fi uplink
+over Ethernet or the access point; change Ethernet over the uplink. A
+laptop that joins the host's own access point usually loses its internet
+access, and with it any tool that needs one.
+
+*Proved by:* after a restart, `nmcli -t dev` shows each profile on its
+adapter; `ip route` shows one default route, through the uplink;
+`/usr/sbin/iw dev wlan0 info` shows the access point's SSID and channel;
+the DHCP log (`journalctl -b | grep DHCPACK`) shows each device at its
+reserved address.
 
 ## 3. The hardware
 
@@ -125,31 +234,44 @@ For a host with the power management module and a panel:
 The account needs the `i2c`, `gpio`, `spi`, `dialout` and `video` groups.
 Install `i2c-tools` for diagnosis.
 
-*Proved by:* `i2cdetect -y 1` answers at each address the deployment
-expects. For the module and panel used here: the panel, two current
-monitors and a battery pack temperature sensor.
+**Leave SPI off.** The power management module reads its dock line on
+GPIO 7, which is also SPI0 chip-select 1. With `dtparam=spi=on` the SPI
+driver claims GPIO 7 as an output, the power manager logs `No input
+lines: 'GPIO busy'`, and it treats the host as docked for ever: no
+undocked deadline starts and the host never shuts itself down. Some
+images and `raspi-config` enable SPI. Disable it, then restart:
 
-**`i2cdetect` is in `/usr/sbin`**, and a command sent over `ssh` without
-a terminal gets a PATH with no `sbin` in it. The command then reports
-`i2cdetect: command not found` on a host where the package is installed.
-Give the absolute path, or ask for a login shell:
+```bash
+sudo raspi-config nonint do_spi 1           # 1 is off.  Menu: Interface Options > SPI
+grep -n spi /boot/firmware/config.txt       # no "dtparam=spi=on"
+```
+
+**Use `i2cdetect -r` on a bus that devices already use.** The default
+probe writes, and a write to a panel at its own address can corrupt the
+display. `-r` reads instead.
+
+**`i2cdetect`, `iw` and `rfkill` are in `/usr/sbin`.** A command sent
+over `ssh` without a terminal has no `sbin` on its `PATH`, and reports
+"command not found" on a host where the package is installed. Give the
+absolute path, or use a login shell:
 
 ```bash
 ssh <host> '/usr/sbin/i2cdetect -y -r 1'
 ssh <host> 'bash -lc "i2cdetect -y -r 1"'
 ```
 
-The same trap applies to every administration tool in `sbin`. Read
-`dpkg -L i2c-tools` before you conclude that a package is missing.
+Read `dpkg -L <package>` before concluding that a package is missing.
 
-**Use `-r` on a bus that devices are already using.** The default probe
-writes, and a write to a panel at its own address can put rubbish on the
-screen. `-r` reads instead.
-
-A probe can also answer at addresses the deployment does not expect: an
+A probe can answer at addresses the deployment does not expect: an
 add-on board can carry an unprogrammed ID EEPROM, which reads as all
-`0xff`. Record what a host answers at, so that the next host can be
-compared to it.
+`0xff`. Record every address a host answers at, so that the next host
+can be compared with it.
+
+*Proved by:* `i2cdetect -y -r 1` answers at each address the deployment
+expects. For the module and panel used here: the panel, two current
+monitors and a battery pack temperature sensor. `pinctrl get 7` shows an
+input (`ip`), not an output, and the power manager's log has no `No
+input lines`.
 
 ## 4. Aiko Services
 
@@ -160,19 +282,29 @@ python3 -m venv --system-site-packages ~/venvs/venv_3.13
 ~/venvs/venv_3.13/bin/pip install -e "$HOME/aiko_services[server,video]"
 ```
 
-Add the extra for each camera that the host uses: `depthai` for a
-Luxonis camera, `ids_peak` for an IDS camera. The IDS camera also needs
-the vendor's native SDK, which is a separate installation.
+Add the extra for each camera the host uses: `depthai` for a Luxonis
+camera, `ids_peak` for an IDS camera. The IDS camera also needs the
+vendor's native SDK, a separate installation.
 
 **`--system-site-packages` is necessary.** The hardware Actors import
 packages that the operating system supplies: `smbus2`, `gpiozero`,
-`spidev`, `lgpio` and `gi`. A virtual environment without the system
-packages cannot find them.
+`spidev`, `lgpio` and `gi`.
 
-**The `video` extra installs an OpenCV wheel that is necessary.** It
-hides the system `python3-opencv`. On a Raspberry Pi 4 the system
-OpenCV encodes H.264 in software, at 166 ms for each 1080p frame. The
-wheel uses the hardware encoder.
+**The `video` extra's OpenCV wheel is necessary.** It hides the system
+`python3-opencv`, which on a Raspberry Pi 4 encodes H.264 in software at
+166 ms for each 1080p frame. The wheel uses the hardware encoder.
+
+**The SSD1306 panel needs `luma.oled` and `luma.core`,** which are not
+declared dependencies. `actors/display/outputs.py` imports them only
+where they are used, so a host without the panel does not need them.
+
+**A host runs `master`.** A host left on a topic branch cannot be
+reasoned about. Before moving a host off a branch, confirm that the
+branch holds nothing `master` lacks:
+
+```bash
+git merge-base --is-ancestor HEAD origin/master && echo "nothing is lost"
+```
 
 Record the exact versions, so that the next host can be compared:
 
@@ -180,82 +312,54 @@ Record the exact versions, so that the next host can be compared:
 ~/venvs/venv_3.13/bin/pip list --local --format=freeze > ~/pip_freeze.txt
 ```
 
-**A host runs `master`.** A host left on a topic branch is a host nobody
-can reason about. Before moving a host off a branch, check what that
-branch holds that `master` does not:
-
-```bash
-git merge-base --is-ancestor HEAD origin/master && echo "nothing is lost"
-```
-
-Two packages are needed beyond the declared dependencies, and only on a
-host that has the hardware:
-
-| Package | Needed by |
-|---|---|
-| `luma.oled`, `luma.core` | the SSD1306 panel, through `actors/display/outputs.py` |
-
-`actors/display/outputs.py` imports `luma` where it is used, so a host
-without the panel does not need it. It is not a declared dependency, and
-that is worth knowing before a panel fails to appear.
-
 *Proved by:* `aiko_power_manager sample --device mock` prints a reading,
 and `aiko_dashboard --help` prints its options.
 
 ## 5. The power manager
 
-Three artifacts, all rendered rather than copied, so that each host
-writes its own:
-
-**One artifact at a time, and that is deliberate**: each is read before
-it is written, and the grant names whose privilege it is rather than
-guessing from the account that runs `sudo`.
+The power manager has three artifacts: a unit that asserts the power
+hold at boot and sounds `booted`; a shutdown hook, the only thing that
+releases the hold; and a `sudoers` grant of two exact commands, with
+absolute paths and no wildcard. Each is rendered on the host, not copied,
+and installed one at a time, so that each is read before it is written.
 
 ```bash
 aiko_power_manager render unit                   # each writes nothing
 aiko_power_manager render hook
 aiko_power_manager render grant --account <account>
 
-# The shutdown directory is not on a stock installation.  "install hook"
-# declines rather than making it, because a directory under /usr/lib is
-# the distribution's to own.
-#
-# Give it a mode.  "mkdir" without one follows root's umask, and a
-# directory that the Actor's account cannot search makes the hook read
-# as missing, which puts the host into quiesce for a hook that is there
+# The shutdown directory is not on a stock installation, and "install
+# hook" does not make it: a directory under /usr/lib belongs to the
+# distribution.  Give it mode 755: under root's umask the Actor's account
+# cannot search it, the hook reads as missing, and the host quiesces.
 sudo install -d -m 755 /usr/lib/systemd/system-shutdown
 
 sudo aiko_power_manager install unit
 sudo aiko_power_manager install hook
 sudo aiko_power_manager install grant --account <account>
 
-# "install unit" writes the unit and says this, and does not do it: the
-# hold asserts at the NEXT boot, and only once the unit is enabled
+# "install unit" does not enable the unit; the hold asserts at the next
+# boot, once the unit is enabled
 sudo systemctl daemon-reload
 sudo systemctl enable aiko_power_hold
 
 aiko_power_manager verify
 ```
 
-`render grant` refuses without `--account`. Under `sudo` the invoking
-account is root, and a grant that gave root the privilege would grant
-nothing to the account that needs it.
+`render grant` requires `--account`. Under `sudo` the invoking account is
+root, and a grant to root grants nothing to the account that needs it.
 
-- the unit asserts the power hold at boot and sounds `booted`
-- the shutdown hook is the only thing that releases the hold
-- the grant is two exact commands, with absolute paths and no wildcard
+**The hook matters most.** Without it the host keeps its own power on
+after it stops, and the battery pack goes flat unobserved.
 
-*Proved by:* `verify` reports all three present, `systemctl is-enabled
-aiko_power_hold` reports enabled, and `pinctrl get 5` shows the hold
-asserted after a reboot.
-
-**The hook matters more than the other two.** It is the only thing that
-releases the hold. A host without it keeps its own power on after it
-stops, and the battery pack goes flat where nobody is watching.
+*Proved by:* `verify` reports all three present; `systemctl is-enabled
+aiko_power_hold` reports `enabled`; `pinctrl get 5` shows the hold
+asserted after a restart.
 
 ## 6. The ProcessManager
 
-One definition file for each host, named after the host, and one service:
+One definition file for each host, named after the host, and one
+service:
 
 ```bash
 aiko_supervisor render --name <host> --user <account> \
@@ -266,61 +370,57 @@ aiko_supervisor render --name <host> --user <account> \
   /home/<account>/<host>_supervisor.json
 ```
 
-Then the same command with `install` in place of `render`, as root.
+Then run the same command with `install` in place of `render`, as root.
 
-Two options are easy to leave out and both cost an hour to find.
-**`--working_directory`**, because a definition entry with a relative
-command resolves against it. **`--environment PATH=...`**, because
-systemd's own `PATH` does not include the virtual environment. A command
-it cannot find is logged as a warning, and nothing else.
+Two options are easy to omit, and each costs an hour to find:
 
-Keep a variant of the definition for each mode the host runs in, and a
-symbolic link that selects one. Every host of a deployment has the same
-four variants:
+- **`--working_directory`**: a definition entry with a relative command
+  resolves against it.
+- **`--environment PATH=...`**: systemd's `PATH` does not include the
+  virtual environment. A command it cannot find is logged as a warning,
+  and nothing else.
+
+Keep one variant of the definition for each mode the host runs in, and
+a symbolic link that selects one. Every host of a deployment has the
+same four variants:
 
 | Variant | Entries that run | Use |
 |---|---|---|
-| `_none` | The Registrar, the power manager | **While a host is built**, and to stop the capture |
-| `_forward` | ...and the Display, the link to the receiver, and the forwarder | Send the queue, and capture nothing |
-| `_prod` | ...and the camera Pipeline | Production |
-| `_local` | `_prod`, with a receiver on the host itself in place of the link | A bench or boot test of the full chain. Nothing goes to the production receiver |
-
-`_local` fills the host's own storage, because the receiver keeps each
-segment. Use it for a test, then select `_none` or `_prod`.
+| `_none` | The Registrar, the power manager | **While a host is built**, and to stop capture |
+| `_forward` | `_none`, the Display, the link to the receiver, the forwarder | Send the queue; capture nothing |
+| `_prod` | `_forward`, the camera Pipeline | Production |
+| `_local` | `_prod`, with a receiver on the host in place of the link | A bench or boot test of the full chain. Nothing goes to the production receiver, and the host's storage fills |
 
 ```bash
 ln -sfn <host>_supervisor.json_none ~/<host>_supervisor.json
 ```
 
-The ProcessManager does not start a process again when it exits (see
-[ProcessManager](../concepts/process_manager.md)). So each entry that
-must keep running wraps its command in `scripts/respawn.sh`:
+The ProcessManager does not restart a process that exits (see
+[ProcessManager](../concepts/process_manager.md)). Each entry that must
+keep running wraps its command in `scripts/respawn.sh`, which starts the
+command again 10 s after it exits, and sends it `SIGTERM` when the
+ProcessManager stops the entry:
 
 ```json
 "command": ["/home/<account>/aiko_services/scripts/respawn.sh", "10",
             "/home/<account>/venvs/venv_3.13/bin/aiko_registrar"]
 ```
 
-`respawn.sh` starts the command again 10 s after it exits. It sends
-`SIGTERM` to the command when the ProcessManager stops the entry.
-
-*Proved by:* `systemctl is-enabled` and `is-active`, then
-`aiko_process list` shows the entries.
+*Proved by:* `systemctl is-enabled` and `is-active`; `aiko_process list`
+shows the entries.
 
 ## 7. The application
 
-The application's own repository, branch and configuration. A host that
-cannot reach that repository cannot be completed. Give it the code before
-this step, rather than during it.
+The application's own repository, branch and configuration. Give the
+host the code before this step: a host that cannot reach the repository
+cannot complete it.
 
-### Give the host the history, not a key
+### 7.1 Give the host the history, not a key
 
 Where the application repository is private, **a host that leaves the
-building must not hold a key to it**. A key on a mobile host travels with
-the host. A key that is lost without being noticed cannot be revoked for
-one host alone.
-
-Carry the history instead, from a computer that does have access:
+building must not hold a key to it.** A key on a mobile host travels with
+the host, and a key lost unnoticed cannot be revoked for one host alone.
+Carry the history instead, from a computer that has access:
 
 ```bash
 # On the computer with the clone
@@ -332,32 +432,28 @@ git fetch ~/application.bundle "refs/heads/*:refs/remotes/source/*"
 git checkout <commit>
 ```
 
-A bundle is one file, and the far end needs no credential. The fetch
-writes `source/*` remote-tracking refs. The host's own branch and its
-`origin` refs stay as they were, so the state before the fetch is
-recoverable.
+A bundle is one file, and the host needs no credential. The fetch writes
+`source/*` remote-tracking refs and leaves the host's own branch and
+`origin` refs unchanged, so the previous state is recoverable. A cloud
+instance, which is always on a network the repository answers to, uses
+its own read-only credential instead.
 
-A cloud instance is always on a network the repository answers to. Such a
-host uses its own read-only credential in the usual way. The bundle is
-for the host that is not.
-
-Install the application into the same virtual environment. Use
-`--no-deps`, so that it does not change the versions that step 4
-recorded:
+Install the application into the same virtual environment, with
+`--no-deps`, so that the versions recorded in step 4 do not change:
 
 ```bash
 ~/venvs/venv_3.13/bin/pip install --no-deps -e <application directory>
 ```
 
 *Proved by:* `git log source/<branch>` on the host shows the commit the
-deployment runs, and that commit matches the record for this host.
+deployment runs, and that commit matches the host's record.
 
-### Each host has its own key for each outbound link
+### 7.2 One key per host for each outbound link
 
 A link from the host to a receiver, for example an SSH tunnel, uses a
-key. **Make a new key on each host.** Do not copy the key of another
-host. Add each public key to the receiver separately, so that one host
-can be removed without a change to the others.
+key. **Make a new key on each host**, and add each public key to the
+receiver separately, so that one host can be removed without a change to
+the others.
 
 ```bash
 ssh-keygen -t ed25519 -N "" -C "<account>@<host>-><receiver>" \
@@ -366,98 +462,75 @@ ssh-keygen -t ed25519 -N "" -C "<account>@<host>-><receiver>" \
 
 Add an entry to `~/.ssh/config` that names the key, with
 `IdentitiesOnly yes`. A tunnel that runs with `BatchMode=yes` does not
-find a key with a non-standard name without this entry, and it does not
-ask. It stops, and `respawn.sh` tries again each 30 s.
+find a key with a non-standard name without this entry, and does not
+ask: it stops, and `respawn.sh` retries every 30 s.
 
-### Which commit a host runs, and how to be sure
+### 7.3 Which commit a host runs
 
-Record the commit for every host, and read the ancestry in a clone that
+Record the commit of every host. Read ancestry only in a clone that
 **has fetched**:
 
 ```bash
 git merge-base --is-ancestor <older> <newer> && echo "one line, not a fork"
 ```
 
-A clone whose remote-tracking refs are older than the last push reports a
-commit as unreachable when it is only not fetched yet. That reads exactly
-like a fork, and it is not one. Several hosts at different commits on one
-branch are usually behind, not divergent.
+A clone with stale remote-tracking refs reports an unfetched commit as
+unreachable, which reads exactly like a fork. Hosts at different commits
+on one branch are usually behind, not divergent.
 
-Catch the branch up with its main line **before** a host is updated, not
-after. Then every host goes to the same commit, and is tested there. A
-host left behind runs code that no longer matches the repository, and
-nobody can say what it runs without reading that host.
+Bring the branch up to date with its main line **before** a host is
+updated. Every host then goes to the same commit and is tested there.
 
 ## 8. Acceptance
 
 Run in order, and record the result for each host.
 
 1. The identity differs from every other host.
-2. The bus answers at each expected address.
-3. `aiko_power_manager sample` reports the real device and a reading.
-4. `aiko_power_manager verify` reports three artifacts.
-5. The service is enabled and active, and lists its entries.
-6. The Dashboard draws this host's pages from another computer.
-7. The sounds: at boot, and for a button press.
-8. **Undocked behavior, on the bench.** Remove the supply and watch the
-   host report itself undocked, tell the writers to stop, and then stop
-   itself. This is the one check that needs a person at the hardware, and
-   it is the one that proves the deployment.
-9. The application captures, and its queue drains.
+2. After a restart, every network profile is on its adapter, and each
+   served device has its reserved address (step 2).
+3. The bus answers at each expected address.
+4. `aiko_power_manager sample` reports the real device and a reading.
+5. `aiko_power_manager verify` reports three artifacts.
+6. The service is enabled and active, and lists its entries.
+7. The Dashboard draws this host's pages from another computer.
+8. The sounds: at boot, and for a button press.
+9. **Undocked behavior, on the bench.** Remove the supply: the host
+   reports itself undocked, tells the writers to stop, then stops
+   itself. This check needs a person at the hardware, and it is the one
+   that proves the deployment.
+10. The application captures, and its queue drains.
 
 ## 9. Before the host ships
 
-Not before: a host being built needs the networks of the people building
-it.
+Not earlier: a host being built needs the networks of the people
+building it.
 
-- Remove every network profile that the deployment does not need, and
-  any near-duplicate left from testing.
-- Reduce the keys to what the deployment needs.
+- Remove every network profile the deployment does not need, including
+  near-duplicates left from testing.
+- Reduce the keys to those the deployment needs.
 - **Empty the store and forward queue.** A host that arrives with a
-  backlog uploads it the moment it reaches the network it was built for.
-  The already-delivered cache is a cache: the sweep removes it. Anything
+  backlog uploads it the moment it reaches its network. The
+  already-delivered cache is a cache, which the sweep removes; anything
   undelivered is a decision, not a clean-up.
-- Confirm the development account holds nothing that should not leave.
-
-## What this document will grow into
-
-It covers one kind of host well and the others in outline. The intent is
-that it becomes the single general procedure for bringing up any Aiko
-Services system, with no deployment's private names in it:
-
-- **The cloud instance**: the provider's own identity step, no bus and
-  no hardware, and what a host without a panel reports instead.
-- **The developer's computer**: the shortest path to a running
-  ProcessManager, which is also the path a new contributor takes.
-- **The Actors a host runs**, and which need hardware: the Display, the
-  power manager, the Recorder, the StoreForward pair.
-- **The hardware notes**, by board: what a Pi 4 does that a Pi 5 does
-  not, and the opposite.
-- **A fleet inventory**, so that a fleet can be read at a glance: which
-  host is which kind, where it is, and what it runs. The host inventory
-  below is the part for one host.
-
-Each section is written when a host of that kind is built, and not
-before. Every section here was written while a host was built. Each one
-gained a step that reading alone had not found.
+- Confirm that the development account holds nothing that must not
+  leave.
 
 ## What a backup must hold
 
 A backup of the account directories and `/etc` is **not a whole host**.
-Three things live outside both, and a host rebuilt without them is wrong
-in ways that are hard to see:
+Three locations are outside both:
 
-| | |
+| Location | Holds |
 |---|---|
-| `/boot/firmware` | the boot configuration, including the bus and the storage |
-| `/var/spool/cron` | a scheduled job is invisible without it |
-| `/usr/lib/systemd/system-shutdown` | the shutdown hook, which is rendered, so this one costs nothing |
+| `/boot/firmware` | The boot configuration, including the bus and the storage |
+| `/var/spool/cron` | Scheduled jobs |
+| `/usr/lib/systemd/system-shutdown` | The shutdown hook (rendered, so it costs nothing to rebuild) |
 
 ## Host inventory, for a declarative port
 
-The steps above say how a host was made. A port to a declarative
-system, for example NixOS, needs **what the host is**. Record these for
-each host. Each row becomes one option or one module.
+The steps say how a host was made. A port to a declarative system, for
+example NixOS, needs **what the host is**. Record these for each host;
+each row becomes one option or one module.
 
 | Kind | What to record | Read it with |
 |---|---|---|
@@ -472,17 +545,35 @@ each host. Each row becomes one option or one module.
 | Services | Each unit: command, account, directory, environment, order, restart | `systemctl cat <unit>`, `systemctl show <unit>` |
 | Shutdown hook | The file and its mode | `/usr/lib/systemd/system-shutdown/` |
 | Scheduled jobs | Each crontab | `crontab -l`, `/var/spool/cron` |
-| Network | Each interface and its address; each connection profile; the access point | `ip -br addr`, `nmcli con show <profile>` |
+| Interface names | Stable or kernel names | `ip -br link`, `/etc/systemd/network/` |
+| Network | Each interface and its address; each profile, with its interface binding; the access point | `ip -br addr`, `nmcli con show <profile>` |
+| DHCP served | NetworkManager settings and reservations | `/etc/NetworkManager/conf.d/`, `/etc/NetworkManager/dnsmasq-shared.d/` |
 | Message broker | The listener and the access rules | `/etc/mosquitto/` |
 | Name service | The mDNS settings | `/etc/avahi/avahi-daemon.conf` |
 | Identity | The machine id, the SSH host keys, the NetworkManager secret key | `host_declone.sh --show` |
-| Per-host values | The host name, the access point SSID, the camera, the outbound keys | This document, steps 2 and 7 |
+| Per-host values | The host name, the access point SSID, the MAC addresses, the camera, the outbound keys | Steps 2 and 7 |
 | Code | The repository, the branch and the commit of each checkout | `git log -1` |
-| Definitions | The ProcessManager definition variants, and the one that is selected | `readlink ~/<host>_supervisor.json` |
+| Definitions | The ProcessManager definition variants, and the selected one | `readlink ~/<host>_supervisor.json` |
 
-Two rows are not configuration, and a port must not copy them from
-another host:
+A port must not copy two rows from another host:
 
-- **The identity.** A declarative system makes it on the first boot.
-- **The outbound keys.** Make them on the host, as step 7 says.
+- **The identity.** A declarative system makes it at the first boot.
+- **The outbound keys.** Make them on the host (step 7.2).
 
+## Planned sections
+
+This document covers the edge computer in full and the other kinds in
+outline. Each section below is written when a host of that kind is
+built, because every section so far gained a step that reading alone
+had not found.
+
+- **Cloud instance:** the provider's identity step; what a host without
+  a bus or a panel reports instead.
+- **Developer's computer:** the shortest path to a running
+  ProcessManager, which is also a new contributor's path.
+- **Actors by host:** which Actors need hardware: the Display, the power
+  manager, the Recorder, the StoreForward pair.
+- **Board notes:** the differences between a Raspberry Pi 4 and a
+  Raspberry Pi 5 that affect a build.
+- **Fleet inventory:** which host is which kind, where it is, and what
+  it runs.
