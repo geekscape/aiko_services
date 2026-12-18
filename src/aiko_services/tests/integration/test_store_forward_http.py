@@ -144,9 +144,9 @@ def test_upload_roundtrip(pair):
 
 def test_commands_both_ways(pair):
     server, server_recorder, client, client_recorder = pair
-    assert server.send_command("(acknowledge 0123abcd ab ok)")
+    assert server.send_command("(acknowledge 0123abcd ab okay)")
     assert client_recorder.wait_command("(acknowledge 0123abcd")
-    assert client.send_command("(acknowledge 89abcdef cd ok)")
+    assert client.send_command("(acknowledge 89abcdef cd okay)")
     assert server_recorder.wait_command("(acknowledge 89abcdef")
 
 def test_download_roundtrip(pair):
