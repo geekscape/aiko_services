@@ -58,15 +58,17 @@ has the log of each process.
    `rejected_busy` and the 60 s back-off. Thus 10 files take 6 s, but 30
    files take 71 s. No file is lost. After a long outage, this delays the
    backlog. A fix (queue only as many files as the job queue has space
-   for) is a change of the Actor, so it is not in Y3. It is for the lead
-   to decide.
+   for) is a change of the Actor. The lead decided (2026-12-18) that it
+   is not in the MVP: the farm checks each CSV file every 5 minutes, so a
+   large backlog is not probable.
 
 ## 3. The run of several hours (operator)
 
 **Requirements:** Python 3.12 with Aiko Services and its test
 dependencies, and two Aiko Services source trees: the Y3 branch and the
-baseline. If C.O.S runs a different commit, use that commit as the
-baseline. Free disk space: about 30 GB for each run of 4 hours, in `ROOT`, because
+baseline. The baseline is the last Aiko Services `master` commit before
+the Y3 merge, `5247dca` (lead, 2026-12-18: C.O.S runs the latest
+`master`). Free disk space: about 30 GB for each run of 4 hours, in `ROOT`, because
 the edge keeps each sent file in `.sent/` (the default `sent_max_age` 0).
 
 1. Make the baseline tree:

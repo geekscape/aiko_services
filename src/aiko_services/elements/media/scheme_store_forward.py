@@ -11,6 +11,7 @@ import aiko_services as aiko
 __all__ = ["DataSchemeStoreForward"]
 
 _PREFIX_RE = re.compile(r"^[A-Za-z0-9_-]{0,32}$")   # "": no prefix
+_LINK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 def _directory(data_url):
     path = aiko.DataScheme.parse_url_path(data_url)
@@ -36,6 +37,9 @@ def _directory(data_url):
 # into place when the segment closes, so every segment appears complete
 # and at once.
 #
+# Source, "store_state" "producer": "(store_forward://LINK_ID)" names a
+# StoreForward link.  ReadStoreForward makes a LinkSegmentReader for it.
+#
 # Source: a ReadStoreForward element (store_forward_base.py) only.  It
 # needs "work_directory", outside the inbox, for processing/, done/ and
 # rejected/.  The scheme checks both directories, asks the element for its
@@ -51,6 +55,14 @@ class DataSchemeStoreForward(aiko.DataScheme):
             diagnostic = "store_forward:// sources need a ReadStoreForward "  \
                          "element, for example TextReadStoreForward"
             return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
+
+        store_state, _ = element.get_parameter("store_state", "both")
+        if store_state not in ("both", "producer"):
+            diagnostic = f'store_state "{store_state}" must be both or producer'
+            return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
+        if store_state == "producer":
+            return self._create_link_source(
+                stream, data_sources, frame_generator)
 
         inbox = _directory(data_sources[0])
         if not os.path.isdir(inbox):
@@ -91,6 +103,33 @@ class DataSchemeStoreForward(aiko.DataScheme):
         ec_producer = getattr(element, "ec_producer", None)
         if ec_producer:
             ec_producer.update("inbox", inbox)
+        element.create_frames(stream, frame_generator, rate=rate)
+        return aiko.StreamEvent.OKAY, {}
+
+    def _create_link_source(self, stream, data_sources, frame_generator):
+        """"store_state" "producer": "(store_forward://LINK_ID)" names a
+        StoreForward link, not an inbox (MVP plan Y4.2)"""
+
+        element = self.pipeline_element
+        link_id = aiko.DataScheme.parse_url_path(data_sources[0])
+        if not _LINK_ID_RE.match(str(link_id)):
+            diagnostic = f'store_forward link id "{link_id}" must be '  \
+                         "[A-Za-z0-9_-], 1 to 64"
+            return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
+        factory = stream.variables.get("store_forward_link_reader_factory")
+        rate, _ = element.get_parameter("rate", 1.0)
+        try:
+            rate = float(rate)
+            if rate <= 0:
+                raise ValueError("rate must be > 0")
+            reader = factory(stream, link_id)
+        except (TypeError, ValueError) as error:
+            diagnostic = f"store_forward source: {error}"
+            return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
+        stream.variables["store_forward_reader"] = reader
+        ec_producer = getattr(element, "ec_producer", None)
+        if ec_producer:
+            ec_producer.update("inbox", f"link:{link_id}")
         element.create_frames(stream, frame_generator, rate=rate)
         return aiko.StreamEvent.OKAY, {}
 

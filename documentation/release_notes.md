@@ -346,6 +346,19 @@ sections are.
   transport.  It logs each exception and never stops the Stream.  See
   *documentation/elements/media/store_forward_send.md*
 
+* StoreForward over MQTT, the receiving end.  *StoreForwardLinkReceiver*
+  (*main/store_forward/store_forward_mqtt.py*) subscribes to the segment
+  topic, checks PROTOCOL, NAME, SIZE and SHA256, and answers each failure
+  at once.  *ReadStoreForward* with *store_state: producer* takes each
+  segment from the link in memory, with *data_sources*
+  *(store_forward://LINK_ID)* and *link_url*.  It answers *okay* when
+  *CommitStoreForward* has every frame of the segment.  A segment that is
+  not committed within *commit_timeout* (default 60 s), for example after
+  a *DROP_FRAME*, gets *fail timeout*.  A different segment while one is
+  in flight gets *fail busy*.  *SegmentCodec.read_bytes()* decodes a
+  segment in memory, and *TextCodec* implements it.  See
+  *documentation/elements/media/store_forward_base.md*
+
 ### Deprecations and compatibility
 
 The wire protocol is unchanged, except the StoreForward answer (the
@@ -497,6 +510,13 @@ first item below).  For Python code:
   *subsystem/test_send_store_forward.py* (*SendStoreForward* at the head
   of a Pipeline).  *subsystem/test_head_subgraph.py* tests a head
   sub-graph that refers to the head of the next sub-graph
+
+* New tests of the receiving end: *unit/test_store_forward_link_reader.py*
+  (the null transport: okay, *DROP_FRAME*, decode, copy, busy, a lost
+  answer, the receiver checks), *subsystem/test_read_store_forward_link.py*
+  (a real Pipeline with the new *MockDatabase* test element) and
+  *integration/test_store_forward_mqtt_link.py* (the two ends over
+  mosquitto: order, a 10 MB CSV segment, a link fault, a server restart)
 
 * New *tests/chaos/store_forward_http_gate.py*: an edge and a server
   SegmentStoreForward Actor over HTTP with large files, a transfer rate

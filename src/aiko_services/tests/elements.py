@@ -25,7 +25,7 @@ from typing import Tuple
 import aiko_services as aiko
 
 __all__ = ["FrameFilter", "FrameSink", "FrameSource", "HeadElement",
-           "RESULTS", "do_results_initialize"]
+           "MockDatabase", "RESULTS", "do_results_initialize"]
 
 RESULTS = {}
 _run_id = 0
@@ -37,6 +37,7 @@ _run_id = 0
 # "watchdog":   FrameSink stopped the test because the watchdog timer fired
 # "head":       HeadElement calls ("start_stream", "stop_stream"), the
 #               Frames that passed it, and the exception of its thread
+# "database":   the texts that MockDatabase applied, and its DROP_FRAMEs
 
 # The Aiko Services Process, its event loop and its mailboxes are one per
 # operating system process, but pytest runs every test in that same process.
@@ -50,7 +51,8 @@ def do_results_initialize():
     RESULTS.clear()
     RESULTS.update({"run_id": _run_id,
         "generated": 0, "delivered": [], "stopped": False, "watchdog": False,
-        "head": {"calls": [], "frames": 0, "thread_exception": None}})
+        "head": {"calls": [], "frames": 0, "thread_exception": None},
+        "database": {"applied": [], "dropped": 0}})
     return RESULTS
 
 do_results_initialize()  # "RESULTS" is complete before any test runs
@@ -206,3 +208,54 @@ class FrameSink(aiko.PipelineElement):
                 self.stream.set_state(aiko.StreamState.STOP)
                 self.stream = None
             aiko.process.terminate()  # TODO: Improve Aiko Services Process exit
+
+# --------------------------------------------------------------------------- #
+# MockDatabase plays a database element between ReadStoreForward and
+# CommitStoreForward.  It records each "text" that it applies.  It returns
+# StreamEvent.DROP_FRAME for its first "drop_first" Frames, as a database
+# element does when it rolls back.  It stops the test when "frames_wanted"
+# texts are applied (0: never), or when the watchdog timer fires
+#
+# parameter: "frames_wanted" applied texts that stop the test (0)
+# parameter: "drop_first"    Frames dropped before the first apply (0)
+# parameter: "watchdog_time" seconds before the watchdog stops the test
+
+class MockDatabase(aiko.PipelineElement):
+    def __init__(self, context):
+        context.set_protocol("mock_database:0")
+        context.call_init(self, "PipelineElement", context)
+        self.run_id = RESULTS["run_id"]
+        self.stream = None
+
+    def start_stream(self, stream, stream_id):
+        self.stream = stream
+        watchdog_time, _ = self.get_parameter("watchdog_time", 10.0)
+        aiko.add_timer_handler(self._watchdog_handler, float(watchdog_time))
+        return aiko.StreamEvent.OKAY, {}
+
+    def process_frame(self, stream, text) -> Tuple[aiko.StreamEvent, dict]:
+        if self.run_id != RESULTS["run_id"]:  # Frames of an earlier test run
+            return aiko.StreamEvent.OKAY, {}
+        database = RESULTS["database"]
+        drop_first, _ = self.get_parameter("drop_first", 0)
+        if database["dropped"] < int(drop_first):
+            database["dropped"] += 1
+            return aiko.StreamEvent.DROP_FRAME, {}
+        database["applied"].append(text)
+        frames_wanted, _ = self.get_parameter("frames_wanted", 0)
+        if int(frames_wanted) and len(database["applied"]) >= int(frames_wanted):
+            self._stop_test()
+        return aiko.StreamEvent.OKAY, {}
+
+    def _watchdog_handler(self):
+        RESULTS["watchdog"] = True
+        self._stop_test()
+
+    def _stop_test(self):
+        if self.run_id == RESULTS["run_id"] and not RESULTS["stopped"]:
+            RESULTS["stopped"] = True
+            aiko.remove_timer_handler(self._watchdog_handler)
+            if self.stream:
+                self.stream.set_state(aiko.StreamState.STOP)
+                self.stream = None
+            aiko.process.terminate()

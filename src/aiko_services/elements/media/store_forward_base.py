@@ -14,6 +14,12 @@
 #   <writer>_<UTC open time to the microsecond>_<sequence><extension>
 #   host3_2026-11-23_01-02-03-413882_000017.csv.gz
 #
+# With "store_state" "producer" (MVP plan Y4) there is no Actor and no
+# inbox: LinkSegmentReader takes each segment from a StoreForward link
+# (main/store_forward/store_forward_mqtt.py) in memory, and answers "okay"
+# when CommitStoreForward has every frame of it.  The sending end keeps
+# the segment until then, so this end keeps no state on disk.
+#
 # Directories are the only seam with the Actor.  The writer creates each
 # segment as a dot-prefixed temporary file in the outbox, which the
 # Actor's watcher ignores, and renames it into place when it is complete.
@@ -41,6 +47,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
+import queue
 import re
 import threading
 import time
@@ -54,8 +61,8 @@ from aiko_services.main.store_forward.store_forward_message import (
 import aiko_services.elements.media.scheme_store_forward  # "store_forward://"
 
 __all__ = [
-    "CommitStoreForward", "ReadStoreForward", "SegmentCodec",
-    "SegmentReader", "SegmentWriter", "WriteStoreForward",
+    "CommitStoreForward", "LinkSegmentReader", "ReadStoreForward",
+    "SegmentCodec", "SegmentReader", "SegmentWriter", "WriteStoreForward",
     "parse_segment_name", "segment_name"
 ]
 
@@ -69,6 +76,7 @@ _NAME_RE = re.compile(
     r"(?P<extension>(\.[A-Za-z0-9]{1,8}){1,3})$")
 
 DEFAULT_COMMIT_TIMEOUT = 600.0      # seconds before a claimed segment retries
+DEFAULT_LINK_COMMIT_TIMEOUT = 60.0  # "producer": then "fail timeout"
 DEFAULT_DONE_MAX_AGE = 2592000.0    # 30 days in "done/"; 0 keeps every one
 DEFAULT_GAP_TIMEOUT = 900.0         # seconds to wait for a missing sequence
 DEFAULT_MAX_ATTEMPTS = 3            # emissions of one segment, then rejected
@@ -193,6 +201,13 @@ class SegmentCodec(ABC):
     @abstractmethod
     def read(self, path: str) -> Tuple[dict, List[dict]]:
         """(header, frames); each frame is a dict of Pipeline fields."""
+
+    def read_bytes(self, name: str, data: bytes) -> Tuple[dict, List[dict]]:
+        """(header, frames) of a segment in memory, named "name", for a
+        link with no inbox (store_state "producer").  Raises ValueError
+        when the segment does not decode"""
+
+        raise ValueError(f"{type(self).__name__} cannot read from bytes")
 
 # --------------------------------------------------------------------------- #
 # SegmentWriter: sequence state and the temporary-file-then-rename write
@@ -539,6 +554,127 @@ class SegmentReader:
                              f"older than {self.done_max_age:.0f} s")
 
 # --------------------------------------------------------------------------- #
+# LinkSegmentReader: the reader for "store_state" "producer" (MVP plan Y4.2,
+# Y4.3, section 3.4).  The same poll(), commit() and counters as
+# SegmentReader, so that ReadStoreForward and CommitStoreForward work with
+# either one.
+#
+# One segment at a time.  While a segment is in flight, a message with the
+# same NAME and SHA256 is a copy from the sending end: it is ignored, and
+# the sending end accepts the answer of the first one.  A different
+# segment gets "fail busy".  When CommitStoreForward has every frame of the
+# segment, the answer is "okay".  A segment that is not committed within
+# "commit_timeout" (for example a DROP_FRAME from a database element) gets
+# "fail timeout" and is forgotten: the sending end sends it again.  A
+# segment that does not decode gets "fail decode".  This end keeps no
+# state: a duplicate after "okay" is applied again, so the consumer must
+# apply a segment idempotently.
+
+class LinkSegmentReader:
+    def __init__(self, receiver, codec: SegmentCodec,
+                 commit_timeout=DEFAULT_LINK_COMMIT_TIMEOUT, logger=None):
+        self.receiver = receiver       # StoreForwardLinkReceiver, started
+        self.codec = codec
+        self.commit_timeout = float(commit_timeout)
+        self.logger = logger or _LOGGER
+        self.lock = threading.Lock()
+        self.in_flight = None          # dict, see _emit()
+        self.counters = {"claimed": 0, "applied": 0, "duplicates": 0,
+                         "busy": 0, "timeouts": 0, "rejected": 0,
+                         "waiting": 0, "link": "down"}
+
+    def stop(self):
+        self.receiver.stop()
+
+    def poll(self, now=None) -> Optional[Tuple[str, List[dict]]]:
+        """(segment name, frames) for the next segment, or None"""
+
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            self.counters["link"] =  \
+                "up" if self.receiver.is_connected() else "down"
+            if self.in_flight:
+                self._drain_while_in_flight()
+                flight = self.in_flight
+                if now - flight["claimed"] < self.commit_timeout:
+                    return None
+                self.in_flight = None
+                self.counters["timeouts"] += 1
+                self.logger.warning(f"store_forward {flight['segment_id']} "
+                    f"{flight['name']}: not committed in "
+                    f"{self.commit_timeout:.0f} s: fail timeout")
+                self.receiver.answer(flight["segment_id"], flight["sha256"],
+                                     "fail", "timeout")
+            while True:
+                try:
+                    segment = self.receiver.segments.get_nowait()
+                except queue.Empty:
+                    self.counters["waiting"] = 0
+                    return None
+                result = self._emit(segment, now)
+                if result:
+                    self.counters["waiting"] =  \
+                        self.receiver.segments.qsize()
+                    return result
+
+    def _drain_while_in_flight(self):
+        flight = self.in_flight
+        while True:
+            try:
+                segment = self.receiver.segments.get_nowait()
+            except queue.Empty:
+                return
+            if segment.name == flight["name"]  \
+                    and segment.sha256 == flight["sha256"]:
+                self.counters["duplicates"] += 1
+                self.logger.info(f"store_forward {segment.segment_id} "
+                    f"{segment.name}: a copy of the segment in flight, "
+                    "ignored")
+            else:
+                self.counters["busy"] += 1
+                self.logger.warning(f"store_forward {segment.segment_id} "
+                    f"{segment.name}: fail busy, {flight['name']} in flight")
+                self.receiver.answer(segment.segment_id, segment.sha256,
+                                     "fail", "busy")
+
+    def _emit(self, segment, now):
+        try:
+            header, frames = self.codec.read_bytes(segment.name, segment.data)
+            if not frames:
+                raise ValueError("no frames")
+        except ValueError as error:
+            self.counters["rejected"] += 1
+            self.logger.error(f"store_forward {segment.segment_id} "
+                f"{segment.name}: fail decode: {error}")
+            self.receiver.answer(segment.segment_id, segment.sha256,
+                                 "fail", "decode")
+            return None
+        self.in_flight = {"segment_id": segment.segment_id,
+            "name": segment.name, "sha256": segment.sha256,
+            "remaining": len(frames), "claimed": now}
+        self.counters["claimed"] += 1
+        return segment.name, [dict(frame, segment=segment.name)
+                              for frame in frames]
+
+    def commit(self, name) -> bool:
+        """Record one committed frame of "name"; True when the whole
+        segment is committed and "okay" is sent"""
+
+        with self.lock:
+            flight = self.in_flight
+            if not flight or flight["name"] != name:
+                self.logger.warning(
+                    f"store_forward: commit of {name}, which is not in flight")
+                return False
+            flight["remaining"] -= 1
+            if flight["remaining"] > 0:
+                return False
+            self.in_flight = None
+            self.counters["applied"] += 1
+        self.receiver.answer(flight["segment_id"], flight["sha256"], "okay")
+        return True
+
+# --------------------------------------------------------------------------- #
 # Readers shared between ReadStoreForward and CommitStoreForward, which run
 # in the same Pipeline process: key (id(pipeline), stream_id)
 
@@ -649,6 +785,15 @@ class WriteStoreForward(aiko.DataTarget):  # PipelineElement
 # parameter: "max_attempts"    emissions before "rejected/" (3)
 # parameter: "done_max_age"    seconds a segment stays in "done/"
 #                              (2592000, 30 days; 0 keeps every one)
+# parameter: "store_state"     "both" (default): the inbox, as above.
+#                              "producer": the sending end keeps each
+#                              segment until "okay", and this element takes
+#                              segments from a link (LinkSegmentReader).
+#                              Then "data_sources" is
+#                              "(store_forward://LINK_ID)", no work_directory
+# parameter: "link_url"        "producer": mqtt://[USER@]HOST[:PORT][/?...]
+#                              or null://HUB_NAME, required
+# parameter: "commit_timeout"  "producer": seconds before "fail timeout" (60)
 #
 # Shared state: "inbox", "claimed", "applied", "waiting",
 #               "oldest_waiting_s", "gaps", "duplicates", "rejected",
@@ -668,6 +813,8 @@ class ReadStoreForward(aiko.DataSource):  # PipelineElement
 
     def start_stream(self, stream, stream_id):
         stream.variables["store_forward_reader_factory"] = self._make_reader
+        stream.variables["store_forward_link_reader_factory"] =  \
+            self._make_link_reader
         return super().start_stream(stream, stream_id,
             frame_generator=self._frame_generator, use_create_frame=False)
 
@@ -684,6 +831,30 @@ class ReadStoreForward(aiko.DataSource):  # PipelineElement
             done_max_age=_parameter_float(
                 self, "done_max_age", DEFAULT_DONE_MAX_AGE),
             logger=self.logger)
+        with _READERS_LOCK:
+            _READERS[_reader_key(self, stream)] = reader
+        return reader
+
+    def _make_link_reader(self, stream, link_id):
+        """Called by DataSchemeStoreForward.create_sources() for
+        "store_state" "producer".  Raises ValueError"""
+
+        from aiko_services.main.store_forward.store_forward_mqtt import (
+            StoreForwardLinkReceiver
+        )
+        link_url, _ = self.get_parameter("link_url", "")
+        if not link_url:
+            raise ValueError('store_state "producer" needs "link_url"')
+        codec = type(self).CODEC(self)
+        commit_timeout = _parameter_float(
+            self, "commit_timeout", DEFAULT_LINK_COMMIT_TIMEOUT)
+        receiver = StoreForwardLinkReceiver(str(link_url), link_id,
+                                            logger=self.logger)
+        endpoint = receiver.start()
+        self.logger.info(f"ReadStoreForward: {endpoint}, commit_timeout "
+                         f"{commit_timeout:.0f} s")
+        reader = LinkSegmentReader(receiver, codec,
+            commit_timeout=commit_timeout, logger=self.logger)
         with _READERS_LOCK:
             _READERS[_reader_key(self, stream)] = reader
         return reader
@@ -714,7 +885,9 @@ class ReadStoreForward(aiko.DataSource):  # PipelineElement
     def stop_stream(self, stream, stream_id):
         with _READERS_LOCK:
             _READERS.pop(_reader_key(self, stream), None)
-        stream.variables.pop("store_forward_reader", None)
+        reader = stream.variables.pop("store_forward_reader", None)
+        if isinstance(reader, LinkSegmentReader):
+            reader.stop()
         return super().stop_stream(stream, stream_id)
 
 def publish_counters(element, reader):

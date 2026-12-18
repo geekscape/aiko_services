@@ -42,7 +42,7 @@ passes each Frame on with no change.  `stop_stream()` stops the thread.
 
 | `transport` | `link_url` | `store_state` | The receiving end |
 |---|---|---|---|
-| `mqtt` (default) | `mqtt://[USER@]HOST[:PORT][/?password_file=PATH&keepalive=S&connect_timeout=S]` | `producer` | A Pipeline that subscribes to the segment topic (MVP plan Y4) |
+| `mqtt` (default) | `mqtt://[USER@]HOST[:PORT][/?password_file=PATH&keepalive=S&connect_timeout=S]` | `producer` | `ReadStoreForward` with `store_state: producer` ([store_forward_base](store_forward_base.md)) |
 | `null` | `null://HUB_NAME` | `producer` | An in-process hub, for tests |
 | `http` | `http://HOST:PORT` | `both` | A server SegmentStoreForward Actor |
 

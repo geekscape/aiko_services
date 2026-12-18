@@ -421,6 +421,21 @@ class TextCodec(SegmentCodec):
         frame[header.get("text_field", self.text_field)] = text
         return header, [frame]
 
+    def read_bytes(self, name, data):
+        """The same result as read() for the file "name" with "data" """
+
+        try:
+            if str(name).endswith(".gz"):
+                data = gzip.decompress(data)
+            text = data.decode("utf-8")
+        except (OSError, EOFError, UnicodeDecodeError) as error:
+            raise ValueError(f"segment does not decode: {error}")
+        line, newline, text = text.partition("\n")
+        header = self._parse_header(line + newline)
+        frame = dict(header.get("fields", {}))
+        frame[header.get("text_field", self.text_field)] = text
+        return header, [frame]
+
     def _open(self, path, mode):
         if str(path).endswith(".gz"):
             return gzip.open(path, mode + "t", encoding="utf-8", newline="")

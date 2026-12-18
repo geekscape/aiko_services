@@ -1,5 +1,5 @@
-# Aiko Services: StoreForward MQTT message layer, the sending end
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Aiko Services: StoreForward MQTT message layer, both ends of a link
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # StoreForwardMessageMQTTClient implements StoreForwardMessage
 # (store_forward_message.py) for the sending end of a link with
 # "store_state: producer" (MVP plan section 3.4, Y3.1).  It publishes each
@@ -41,14 +41,25 @@
 # StoreForwardMessageNull is the same transport over the null link
 # (link_connection_null.py, DY9).
 #
+# StoreForwardLinkReceiver is the receiving end (MVP plan Y4.1).  It
+# subscribes to the segment topic.  On the link thread it checks each
+# segment: PROTOCOL ("fail protocol", with its own PROTOCOL in the answer),
+# the NAME ("fail decode"), SIZE ("fail size") and SHA256 ("fail sha256").
+# It answers each of these failures at once.  It puts each good segment on
+# a bounded queue for its owner (a full queue: "fail busy").  The owner
+# calls answer() with "okay" or "fail REASON".  A message with no usable
+# SEGMENT_ID or SHA256 cannot be answered: it is logged and dropped, and
+# the sending end times out.
+#
 # To Do
 # ~~~~~
-# - The receiving end (MVP plan Y4.1)
 # - Segments larger than one MQTT message (DY2: not in the MVP)
 
+import hashlib
 import logging
 import queue
 import threading
+from typing import NamedTuple
 
 from aiko_services.main.utilities import get_namespace, parse
 from aiko_services.main.store_forward.link_connection_mqtt import (
@@ -59,14 +70,16 @@ from aiko_services.main.store_forward.link_connection_null import (
 )
 from aiko_services.main.store_forward.store_forward_message import (
     JOB_QUEUE_SIZE, LINK_ID, StoreForwardMessage, SendJob, sha256_file,
-    try_put, valid_segment_id, valid_sha256
+    try_put, valid_segment_id, valid_segment_name, valid_sha256
 )
 from aiko_services.main.store_forward.store_forward import PROTOCOL
 
 __all__ = [
     "ANSWER_REASONS", "DEFAULT_MAX_PAYLOAD", "PROTOCOL_ID",
+    "LinkSegment", "StoreForwardLinkReceiver",
     "StoreForwardMessageMQTTClient", "StoreForwardMessageNull",
-    "answer_topic", "parse_answer", "segment_header", "segment_topic"
+    "answer_topic", "link_class_for", "parse_answer", "parse_segment",
+    "segment_header", "segment_topic"
 ]
 
 PROTOCOL_ID = PROTOCOL.rsplit("/", 1)[-1]   # "store_forward:0"
@@ -82,6 +95,30 @@ def answer_topic(link_id, namespace=None):
 
 def segment_header(segment_id, name, size, sha256, protocol=PROTOCOL_ID):
     return f"(segment {protocol} {segment_id} {name} {size} {sha256})\n"
+
+_HEADER_LIMIT = 1024             # bytes: the segment header line
+
+def parse_segment(payload):
+    """Returns (protocol, segment_id, name, size, sha256, data).
+    Raises ValueError for a payload with no segment header"""
+
+    header, newline, data = bytes(payload).partition(b"\n")
+    if not newline or len(header) > _HEADER_LIMIT:
+        raise ValueError("no segment header line")
+    try:
+        command, arguments = parse(header.decode("utf-8"))
+    except Exception as error:      # the parser raises on odd tokens
+        raise ValueError(f"segment header not parsed: {error}")
+    if command != "segment" or not isinstance(arguments, list)  \
+            or len(arguments) != 5  \
+            or not all(isinstance(argument, str) for argument in arguments):
+        raise ValueError(f"not a segment header: {header[:80]!r}")
+    protocol, segment_id, name, size, sha256 = arguments
+    try:
+        size = int(size)
+    except ValueError:
+        raise ValueError(f"segment size {size!r} is not a number")
+    return protocol, segment_id, name, size, sha256, data
 
 def parse_answer(payload):
     """Returns (protocol, segment_id, sha256, status, reason).
@@ -281,3 +318,107 @@ class StoreForwardMessageNull(StoreForwardMessageMQTTClient):
 
     SCHEME = "null"
     LINK_CLASS = LinkConnectionNull
+
+# --------------------------------------------------------------------------- #
+
+def link_class_for(link_url):
+    """The link connection class for "mqtt://" or "null://".
+    Raises ValueError for another scheme"""
+
+    if str(link_url).startswith("mqtt://"):
+        return LinkConnectionMQTT
+    if str(link_url).startswith("null://"):
+        return LinkConnectionNull
+    raise ValueError(f'link_url "{link_url}" must start with "mqtt://" '
+                     'or "null://"')
+
+class LinkSegment(NamedTuple):
+    segment_id: str
+    name: str
+    sha256: str
+    data: bytes
+
+class StoreForwardLinkReceiver:
+    """The receiving end of a StoreForward link (MVP plan Y4.1)"""
+
+    def __init__(self, link_url, link_id, namespace=None, queue_size=4,
+                 link_options=None, logger=None):
+        self.link_url = link_url
+        self.link_id = str(link_id)
+        self.namespace = namespace or get_namespace()
+        self.segment_topic = segment_topic(self.link_id, self.namespace)
+        self.answer_topic = answer_topic(self.link_id, self.namespace)
+        self.logger = logger if logger else _LOGGER
+        self.segments = queue.Queue(maxsize=queue_size)  # LinkSegment
+        self.metrics = {"received": 0, "answered": 0, "answer_refused": 0,
+                        "dropped": 0, "failed": 0}
+        self._link_class = link_class_for(link_url)
+        self._link_options = dict(link_options or {})
+        self.link = None
+
+    def start(self) -> str:
+        self.link = self._link_class(self.link_url, f"{self.link_id}_receiver",
+            topics=[self.segment_topic], on_message=self._on_message,
+            logger=self.logger, **self._link_options)
+        self.link.start()
+        return f"{self.link.info} {self.segment_topic}"
+
+    def stop(self) -> None:
+        if self.link:
+            self.link.stop()
+
+    def is_connected(self) -> bool:
+        return bool(self.link and self.link.is_connected())
+
+    def answer(self, segment_id, sha256, status, reason=None) -> bool:
+        """Publish "okay" or "fail REASON".  False when the link refused it:
+        then the sending end times out and sends again"""
+
+        tail = "okay" if status == "okay" else f"fail {reason}"
+        payload = f"(acknowledge {PROTOCOL_ID} {segment_id} {sha256} {tail})"
+        if self.link and self.link.publish(self.answer_topic,
+                                           payload.encode("utf-8")):
+            self.metrics["answered"] += 1
+            return True
+        self.metrics["answer_refused"] += 1
+        self.logger.warning(f"store_forward {segment_id}: answer {tail} not "
+            f"sent: link {getattr(self.link, 'reason', None) or 'refused'}")
+        return False
+
+    def _fail(self, segment_id, sha256, reason, diagnostic):
+        self.metrics["failed"] += 1
+        self.logger.warning(f"store_forward {segment_id}: fail {reason}: "
+                            f"{diagnostic}")
+        self.answer(segment_id, sha256, "fail", reason)
+
+    def _on_message(self, topic, payload):              # link thread
+        if topic != self.segment_topic:
+            return
+        self.metrics["received"] += 1
+        try:
+            protocol, segment_id, name, size, sha256, data =  \
+                parse_segment(payload)
+        except ValueError as error:
+            self.metrics["dropped"] += 1
+            return self.logger.warning(
+                f"store_forward segment dropped, no answer: {error}")
+        if not valid_segment_id(segment_id) or not valid_sha256(sha256):
+            self.metrics["dropped"] += 1
+            return self.logger.warning(f"store_forward segment dropped, no "
+                f"answer: bad id {segment_id[:16]!r} or sha256")
+        if protocol != PROTOCOL_ID:
+            self.logger.error(f"store_forward {segment_id}: protocol "
+                f"{protocol} at the sending end, {PROTOCOL_ID} here")
+            return self._fail(segment_id, sha256, "protocol", protocol)
+        if not valid_segment_name(name):
+            return self._fail(segment_id, sha256, "decode", f"name {name!r}")
+        if size != len(data):
+            return self._fail(segment_id, sha256, "size",
+                              f"{name}: {len(data)} B, header {size} B")
+        if hashlib.sha256(data).hexdigest() != sha256:
+            return self._fail(segment_id, sha256, "sha256", name)
+        try:
+            self.segments.put_nowait(LinkSegment(segment_id, name, sha256,
+                                                 data))
+        except queue.Full:
+            self._fail(segment_id, sha256, "busy", f"{name}: queue full")

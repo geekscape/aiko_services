@@ -13,10 +13,11 @@ source:
   - src/aiko_services/elements/media/store_forward_base.py
   - src/aiko_services/elements/media/store_forward_io.py
   - src/aiko_services/elements/media/scheme_store_forward.py
+  - src/aiko_services/main/store_forward/store_forward_mqtt.py
 related: [pipeline_element, data_source_target, scheme, stream, share,
   store_forward, scheme_store_forward, store_forward_io, text_io]
 version: "0.8-dev"
-last_updated: 2026-11-23
+last_updated: 2026-12-18
 ---
 
 # StoreForward generic elements and text segments
@@ -47,6 +48,48 @@ its sensor name.
 Delivery is at-least-once. A segment that a restart interrupts is
 emitted again. The consumer must apply a segment idempotently, for
 example with `INSERT … ON CONFLICT DO NOTHING`.
+
+**Two store states.** With `store_state: both` (the default), each end
+keeps the segments on disk: the reader takes them from an inbox that a
+SegmentStoreForward Actor fills. With `store_state: producer`, only the
+sending end keeps them. `ReadStoreForward` then takes each segment from
+a StoreForward link in memory. An example is the MQTT link of
+[SendStoreForward](store_forward_send.md). The reader answers the sending
+end after the commit (section *The link reader*).
+
+## The link reader (`store_state: producer`)
+
+```json
+{ "name": "TextReadStoreForward",
+  "parameters": { "data_sources": "(store_forward://farm0)",
+                  "store_state": "producer",
+                  "link_url": "mqtt://HOST:1883",
+                  "compress": "gzip", "commit_timeout": 60 } }
+```
+
+`(store_forward://LINK_ID)` names the link, not a directory. There is no
+`work_directory`. `link_url` is `mqtt://[USER@]HOST[:PORT][/?...]`, or
+`null://HUB_NAME` for tests. The reader subscribes to
+`NAMESPACE/store_forward/LINK_ID/segment` and publishes the answers on
+`NAMESPACE/store_forward/LINK_ID/answer`.
+
+| Case | Answer | Then |
+|---|---|---|
+| `CommitStoreForward` has every frame of the segment | `okay` | The sending end moves the file to `.sent/` and sends the next one |
+| Not committed within `commit_timeout`, for example a `DROP_FRAME` from a database element | `fail timeout` | The segment is forgotten. The sending end sends it again after its back-off |
+| A different PROTOCOL, a bad NAME, SIZE or SHA256 | `fail protocol`, `fail decode`, `fail size`, `fail sha256` | No frames |
+| The segment does not decode | `fail decode` | No frames |
+| A different segment while one is in flight | `fail busy` | The sending end sends it again |
+| A copy of the segment in flight | No answer | The sending end accepts the answer of the first one |
+
+One segment is in flight at a time. The reader keeps no state on disk,
+so a segment that arrives again after `okay` (for example, when the
+answer was lost) is applied again. The consumer must apply it
+idempotently. `commit_timeout` (default 60 s) must be shorter than the
+`grace_time` of the sending end (default 180 s), less the transfer time.
+
+The share of the element has `claimed`, `applied`, `duplicates`, `busy`,
+`timeouts`, `rejected`, `waiting` and `link` (`up` or `down`).
 
 ## For application developers
 
@@ -237,6 +280,8 @@ or at once after a restart.
   texts. A binary codec must do the same.
 - A multi-file artifact arrives as unrelated segments.
 - The reader publishes its counters only when it emits a frame.
+- The link reader has no record of the segments that it applied. A
+  duplicate after `okay` is applied again (MVP plan DY8).
 
 ## Related concepts
 

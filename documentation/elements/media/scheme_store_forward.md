@@ -66,7 +66,16 @@ in the PipelineDefinition:
 # Source: the inbox, and a work directory outside it
 -p TextReadStoreForward.data_sources "(store_forward:///srv/inbox/host3)"
 -p TextReadStoreForward.work_directory "~/store_forward/host3"
+
+# Source with store_state "producer": a StoreForward link, LINK_ID
+-p TextReadStoreForward.data_sources "(store_forward://farm0)"
+-p TextReadStoreForward.store_state producer
+-p TextReadStoreForward.link_url "mqtt://HOST:1883"
 ```
+
+With `store_state: producer`, the path of the URL is a link id,
+`[A-Za-z0-9_-]`, 1 to 64 characters, not a directory. See
+[store_forward_base](store_forward_base.md), section *The link reader*.
 
 ### Public API
 
