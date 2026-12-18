@@ -98,7 +98,7 @@ class RobotControlImpl(RobotControl):
 
         self.share["frame_id"] = 0
         self.share["robot_topic"] = robot_topic
-        self.share["source_file"] = f"v{_VERSION}⇒ {__file__}"
+        self.share["source_file"] = f"v{_VERSION}⇒\xa0{__file__}"
         self.share["topic_video"] = TOPIC_VIDEO
 
         self.device = "mps" if torch.backends.mps.is_available() else "cpu"
@@ -313,7 +313,7 @@ class VideoTestImpl(VideoTest):
         context.call_init(self, "Actor", context)
 
         self.share["sleep_period"] = SLEEP_PERIOD
-        self.share["source_file"] = f"v{_VERSION}⇒ {__file__}"
+        self.share["source_file"] = f"v{_VERSION}⇒\xa0{__file__}"
         self.share["topic_video"] = TOPIC_VIDEO
 
         self._camera = self._camera_initialize()

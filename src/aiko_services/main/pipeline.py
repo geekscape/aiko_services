@@ -451,7 +451,7 @@ class PipelineElementImpl(PipelineElement):
         if found:
             self.logger.setLevel(log_level_real(log_level))
 
-        self.share["source_file"] = f"v{_VERSION}⇒ {__file__}"
+        self.share["source_file"] = f"v{_VERSION}⇒\xa0{__file__}"
         self.share.update(self.definition.parameters)
     # TODO: Fix Aiko Dashboard / EC_Producer incorrectly updates this approach
     #   self.share["parameters"] = self.definition.parameters  # TODO

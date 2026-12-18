@@ -173,7 +173,7 @@ class RobotCore:
         self.share["battery"] = -1
         self.share["screen_detail"] = False
         self.share["sleep_period"] = SLEEP_PERIOD
-        self.share["source_file"] = f"v{_VERSION}⇒ {__file__}"
+        self.share["source_file"] = f"v{_VERSION}⇒\xa0{__file__}"
         self.share["topic_video"] = TOPIC_VIDEO
         self.share["version_firmware"] = "v0"
 

@@ -87,7 +87,7 @@ def deliver(actor, topic, text):
 AWKWARD = [
     "INFO call (a b) done", "(unbalanced", "unbalanced)", "(",
     "a (b (c) d) e", 'say "hello"', "line one\nline two", "a\tb", "",
-    "12:30:45 INFO", "a\u00a0b", "\u00a0",
+    "12:30:45 INFO", "a\xa0b", "\xa0",
 ]
 
 @pytest.mark.parametrize("record_text", AWKWARD,

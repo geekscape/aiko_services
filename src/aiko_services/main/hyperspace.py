@@ -156,7 +156,7 @@ class HyperSpaceImpl(HyperSpace):
         self.category = context.get_implementation("Category")        # methods
 
         self.share.update({                             # Inherit from Category
-            "source_file": f"v{VERSION}⇒ {__file__}",
+            "source_file": f"v{VERSION}⇒\xa0{__file__}",
             "storage_url": storage_url,
             "metrics": {
                 "created": 0,

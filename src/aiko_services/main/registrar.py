@@ -335,7 +335,7 @@ class RegistrarImpl(Registrar):
             "aiko_id": aiko.id,
             "lifecycle": "start",
             "log_level": get_log_level_name(_LOGGER),
-            "source_file": f"v{REGISTRAR_VERSION}⇒ {__file__}",
+            "source_file": f"v{REGISTRAR_VERSION}⇒\xa0{__file__}",
             "service_count": 0
         }
         self.ec_producer = compose_instance(
