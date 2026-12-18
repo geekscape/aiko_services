@@ -4,7 +4,9 @@
 # StoreForwardMessage, as SendStoreForward does: the transport posts its
 # events and commands to a queue, and one thread (the test) applies them.
 # Receiver plays the receiving end of a link: it answers each segment with
-# a function that the test chooses.  Both work with the MQTT and the null
+# a function that the test chooses.  Cloud is the real receiving end
+# (StoreForwardLinkReceiver and LinkSegmentReader) with a database function
+# in place of the elements between ReadStoreForward and CommitStoreForward.  Both work with the MQTT and the null
 # link, because the two links have one interface
 #
 # To Do
@@ -21,8 +23,12 @@ from aiko_services.main.utilities import parse
 from aiko_services.main.store_forward.store_forward_message import (
     LINK_ID, STORE_FORWARD_EVENTS
 )
+from aiko_services.elements.media.store_forward_base import (
+    LinkSegmentReader
+)
+from aiko_services.elements.media.store_forward_io import TextCodec
 from aiko_services.main.store_forward.store_forward_mqtt import (
-    PROTOCOL_ID, answer_topic, segment_topic
+    PROTOCOL_ID, StoreForwardLinkReceiver, answer_topic, segment_topic
 )
 from aiko_services.main.store_forward.store_forward_sender import (
     SENT_DIRECTORY, StoreForwardSender
@@ -155,6 +161,44 @@ class Receiver:
 
     def stop(self):
         self.link.stop()
+
+class Cloud:
+    """The receiving end: the reader, and a database that applies frames.
+    database(frame) returns True to commit, False for a DROP_FRAME"""
+
+    def __init__(self, link_url, link_id, commit_timeout=0.5, database=None,
+                 **link_options):
+        self.receiver = StoreForwardLinkReceiver(link_url, link_id,
+                                                 link_options=link_options)
+        self.receiver.start()
+        self.reader = LinkSegmentReader(self.receiver,
+            TextCodec(compress="gzip"), commit_timeout=commit_timeout)
+        self.applied = []          # (segment name, text) for each commit
+        self.database = database or (lambda frame: True)
+
+    def step(self):
+        result = self.reader.poll()
+        if result:
+            name, frames = result
+            for frame in frames:
+                if self.database(frame):
+                    self.applied.append((name, frame["text"]))
+                    self.reader.commit(name)
+
+    def stop(self):
+        self.reader.stop()
+
+def run_until(farm, cloud, condition, timeout=10.0, end_backoff=False):
+    """Run the sending end and the receiving end until condition()"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if end_backoff:
+            farm.end_backoff()
+        farm.pump(0.02)
+        cloud.step()
+        if condition():
+            return True
+    return False
 
 def write_file(directory, name, text):
     path = os.path.join(str(directory), name)
