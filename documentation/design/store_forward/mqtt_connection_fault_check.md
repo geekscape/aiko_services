@@ -18,7 +18,8 @@ The hypotheses come from the StoreForward transports design, section 9.1
 use a real `mosquitto` 2 server on a local port. Each test states the
 correct behavior. A test for a real fault is marked
 `xfail(strict=True)`, so it fails when the fault is fixed, and the mark must
-then be removed. The assertion messages below come from a run with
+then be removed. The test steps are in `mqtt_connection_fault_testing.md`.
+The assertion messages below come from a run with
 `--runxfail`. Versions: paho-mqtt 1.6.1, MQTT 3.1.1, Python 3.12 and 3.14.
 
 ## 2. Results
