@@ -267,8 +267,17 @@ class StoreForwardSender:
             size_total += stat.st_size
             oldest = stat.st_mtime if oldest is None  \
                 else min(oldest, stat.st_mtime)
-            if blocked:
-                continue                     # an earlier segment goes first
+            if blocked:                      # an earlier segment goes first
+                if self.one_in_flight and name not in self.sent_names  \
+                        and name not in self.retry_after  \
+                        and valid_segment_name(name):
+                    # Check the size now, so that this segment can go at the
+                    # first scan after the earlier one is acknowledged
+                    signature = (stat.st_size, stat.st_mtime_ns)
+                    seen.add(name)
+                    if self.pending_outbox.get(name) != signature:
+                        self.pending_outbox[name] = signature
+                continue
             if name in self.sent_names:
                 blocked = self.one_in_flight
                 continue

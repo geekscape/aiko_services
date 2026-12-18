@@ -12,6 +12,8 @@
 # ~~~~~
 # - Add the receiving end when MVP plan Y4 exists
 
+import queue
+import time
 import uuid
 
 import pytest
@@ -91,6 +93,25 @@ def test_okay_releases_the_next_file_at_once(link):
         write_file(harness.outbox, name, name)
     assert harness.run_until(lambda: len(harness.sent()) == 3, timeout=2.0)
     assert harness.sender.jobs == {} and harness.sender.offered_at == {}
+
+def test_next_file_goes_at_the_first_scan_after_okay(link):
+    """In order, a waiting file has its size checked while it waits"""
+
+    harness, receiver, _ = link
+    for name in ["a.csv", "b.csv", "c.csv"]:
+        write_file(harness.outbox, name, name)
+    scans = 0
+    while len(harness.sent()) < 3 and scans < 20:
+        harness.sender.scan()
+        scans += 1
+        deadline = time.monotonic() + 2.0       # the answer, with no scan
+        while time.monotonic() < deadline and not harness.sender.jobs == {}:
+            try:
+                harness._apply(harness.events.get(timeout=0.05))
+            except queue.Empty:
+                pass
+    assert harness.sent() == ["a.csv", "b.csv", "c.csv"]
+    assert scans == 4         # a: two scans (the size check); b, c: one each
 
 def test_one_in_flight_in_name_order(link):
     harness, receiver, _ = link

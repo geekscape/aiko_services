@@ -270,8 +270,8 @@ class SendStoreForward(aiko.PipelineElement):
             except queue.Empty:
                 item = None
             try:
-                if item:
-                    self._apply(item)
+                if item and self._apply(item):
+                    next_scan = 0.0          # an answer: the next file now
                 if time.monotonic() >= next_scan:
                     next_scan = time.monotonic() + self.outbox_period
                     self.sender.scan()
@@ -280,6 +280,8 @@ class SendStoreForward(aiko.PipelineElement):
                 self._stop.wait(_ERROR_PAUSE)
 
     def _apply(self, item):
+        """Returns True for an answer, then the outbox is scanned at once"""
+
         if item[0] == "command":
             try:
                 command, arguments = parse(item[1])
@@ -291,13 +293,15 @@ class SendStoreForward(aiko.PipelineElement):
             else:
                 self.sender.reject_command(
                     f"SendStoreForward: command refused: {item[1][:80]!r}")
-            return
+            return True
         _, segment_id, event, detail = item
         if segment_id == LINK_ID:
             if event in LINK_EVENTS:
                 self._link_event(event, detail)
         elif event in STORE_FORWARD_EVENTS:
             self.sender.store_forward_event(segment_id, event, detail)
+            return event.startswith("failed_")
+        return False
 
     def _link_event(self, event, detail):
         if event == "link_up":
