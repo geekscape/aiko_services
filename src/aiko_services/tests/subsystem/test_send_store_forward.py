@@ -13,8 +13,9 @@
 # with the null transport and a receiver that answers each segment.  The
 # test checks that the outbox files go in name order and move to .sent/,
 # that the Frames of FrameSource still reach FrameSink, that an exception in
-# the sender does not stop the element thread or the Stream, and that a
-# bad transport and link_url are refused
+# the sender does not stop the element thread or the Stream, that a
+# stopped element thread starts again, and that a bad transport and
+# link_url are refused
 #
 # Note: "aiko_services.elements.media" needs "opencv-python"
 #
@@ -138,6 +139,31 @@ def test_an_exception_in_the_sender_does_not_stop_it(hub, monkeypatch):
         stream_id="1", frame_data=None)
 
     assert calls["count"] > 2
+    assert not RESULTS["watchdog"] and len(RESULTS["delivered"]) >= 200
+    assert receiver.names() == ["a.csv"]
+    assert os.listdir(outbox / SENT_DIRECTORY) == ["a.csv"]
+
+def test_a_stopped_sender_thread_starts_again(hub, monkeypatch):
+    """A SystemExit ends the element thread with no log line from the
+    threading module: the supervisor timer starts it again (MVP plan Y6)"""
+
+    import aiko_services.elements.media.store_forward_send as module
+    monkeypatch.setattr(module, "_SUPERVISE_PERIOD", 0.2)
+    hub_name, receiver, outbox = hub
+    write_file(outbox, "a.csv", "a")
+    scan = StoreForwardSender.scan
+    calls = {"count": 0}
+    def exiting_scan(self):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise SystemExit("deliberate SystemExit in scan()")
+        return scan(self)
+    monkeypatch.setattr(StoreForwardSender, "scan", exiting_scan)
+    do_results_initialize()
+    do_create_pipeline(_definition(outbox, hub_name, frames_wanted=200),
+        stream_id="1", frame_data=None)
+
+    assert calls["count"] > 1
     assert not RESULTS["watchdog"] and len(RESULTS["delivered"]) >= 200
     assert receiver.names() == ["a.csv"]
     assert os.listdir(outbox / SENT_DIRECTORY) == ["a.csv"]

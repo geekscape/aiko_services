@@ -266,14 +266,17 @@ def _precheck_backend(host: str, port: int, timeout: float = 1.5) -> bool:
 # --------
 
 def cmd_up(args):
-    pid = _read_pid()
-    if _is_running(pid):
-        print(f"Already UP (PID {pid})")
-        return
-
     behavior = "proxy"
     if args.mode == "drop_midstream":
         behavior = "drop_midstream"
+
+    pid = _read_pid()
+    if _is_running(pid):
+        if _read_modefile() == behavior:
+            print(f"Already UP (PID {pid})")
+            return
+        _kill_pid(pid)     # "down" left a sink or a dropping proxy: replace it
+        time.sleep(0.2)
 
     if args.precheck and not _precheck_backend(args.backend_host, args.backend_port, args.precheck_timeout):
         # Fail fast so the mapping is truly symmetric & predictable.

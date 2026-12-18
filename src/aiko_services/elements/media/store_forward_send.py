@@ -12,7 +12,10 @@
 # Its thread runs a StoreForwardSender (store_forward_sender.py): the same
 # store layout, states, retry, back-off, .sent/ and queue.alert as the
 # Actor.  The thread starts at start_stream() and stops at stop_stream().
-# It catches and logs each exception, and it never stops the Stream.
+# It catches and logs each exception, and it never stops the Stream.  A
+# timer on the event loop checks the thread every _SUPERVISE_PERIOD
+# seconds.  A thread that stopped (for example a SystemExit) is logged at
+# ERROR, counted in "metrics.thread_restarts" and started again (MVP plan Y6).
 # process_frame() passes each Frame on with no change.
 #
 # parameter: "outbox"            the directory that the writer fills
@@ -70,6 +73,7 @@ DEFAULT_GRACE_TIME = 180.0       # seconds (MVP plan 3.4)
 DEFAULT_OUTBOX_PERIOD = 2.0      # seconds
 EVENT_QUEUE_SIZE = 1024          # items: drop-newest, logged (P9)
 _ERROR_PAUSE = 1.0               # seconds after an exception in the thread
+_SUPERVISE_PERIOD = 2.0          # seconds between checks of the thread
 TRANSPORTS = {"mqtt": "mqtt://", "null": "null://", "http": "http"}
 
 def _boolean(value):
@@ -144,6 +148,7 @@ class SendStoreForward(aiko.PipelineElement):
                       "alert": "false"},
             "sampled_utc": "-", "store_forwards": {}, "metrics": {}})
         self._thread = None
+        self._supervising = False
         self._stop = threading.Event()
         self._events = queue.Queue(maxsize=EVENT_QUEUE_SIZE)
         self._dropped = 0
@@ -167,10 +172,27 @@ class SendStoreForward(aiko.PipelineElement):
             self.logger.error(diagnostic)
             return aiko.StreamEvent.ERROR, {"diagnostic": diagnostic}
         self._stop.clear()
+        self._start_thread()
+        if not self._supervising:
+            aiko.add_timer_handler(self._supervise, _SUPERVISE_PERIOD)
+            self._supervising = True
+        return aiko.StreamEvent.OKAY, {}
+
+    def _start_thread(self):
         self._thread = threading.Thread(target=self._run, daemon=True,
             name=f"aiko_send_store_forward_{self.name}")
         self._thread.start()
-        return aiko.StreamEvent.OKAY, {}
+
+    def _supervise(self):
+        """Event loop timer: a sender thread that stopped starts again"""
+
+        thread = self._thread
+        if self._stop.is_set() or thread is None or thread.is_alive():
+            return
+        self.sender.add_metric("thread_restarts", 1)
+        self.logger.error("SendStoreForward thread stopped: started again, "
+            f"restarts {self.sender.metrics['thread_restarts']}")
+        self._start_thread()
 
     def _create(self):
         outbox = str(self._parameter("outbox", ""))
@@ -226,6 +248,9 @@ class SendStoreForward(aiko.PipelineElement):
 
     def stop_stream(self, stream, stream_id):
         self._stop.set()
+        if self._supervising:
+            aiko.remove_timer_handler(self._supervise)
+            self._supervising = False
         thread = self._thread
         if thread and thread is not threading.current_thread():
             thread.join(5.0)
@@ -261,6 +286,13 @@ class SendStoreForward(aiko.PipelineElement):
     # Element thread -------------------------------------------------------- #
 
     def _run(self):
+        try:
+            self._loop()
+        except BaseException as error:     # SystemExit: _supervise() restarts
+            self.logger.exception(f"SendStoreForward thread stopped: {error!r}")
+            raise
+
+    def _loop(self):
         next_scan = 0.0
         while not self._stop.is_set():
             wait = max(0.0, min(0.5, next_scan - time.monotonic()))
