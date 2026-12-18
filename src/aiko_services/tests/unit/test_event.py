@@ -8,6 +8,8 @@
 #   the event queue (MQTT messages) or the other mailboxes
 # - A priority mailbox item is still handled before other mailbox items
 # - A timer handler that removes itself must not delay the other timers
+# - Timers added at different times run at their own period after
+#   event.loop() starts (EventList.reset() keeps the list in order)
 #
 # Each flood refills itself only until a deadline, so that the original
 # (unbounded) event.loop() also terminates and these tests fail, not hang
@@ -174,3 +176,24 @@ def test_remove_timer_handler_twice(clean_event):
     event.remove_timer_handler(timer_handler)
     event.remove_timer_handler(timer_handler)  # not found: count unchanged
     assert event._handler_count == 0
+
+def test_reset_orders_timers_by_period(clean_event):
+    """A long-period timer added early must not delay a short-period timer
+    added later: reset() restarts both from now, in period order"""
+
+    fired = []
+    def slow_handler():
+        fired.append("slow")
+    def fast_handler():
+        fired.append("fast")
+        if fired.count("fast") >= 3:
+            event.terminate()
+
+    event.add_timer_handler(slow_handler, 30.0)
+    event.event_list.head.time_next = time.monotonic() - 100.0  # added early
+    event.add_timer_handler(fast_handler, 0.05)
+
+    time_start = time.monotonic()
+    event.loop()
+    assert fired.count("fast") == 3 and "slow" not in fired
+    assert time.monotonic() - time_start < 2.0

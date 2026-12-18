@@ -158,12 +158,21 @@ class EventList:
             event.next = None
             self.add(event)
 
+# Restart every timer from now.  The list is rebuilt, because the new
+# order is by "time_period" and _handle_timers() checks only the head
+
     def reset(self):
+        events = []
         current = self.head
-        current_time = time.monotonic()
         while current:
-            current.time_next = current_time + current.time_period
+            events.append(current)
             current = current.next
+        self.head = None
+        current_time = time.monotonic()
+        for event in events:
+            event.time_next = current_time + event.time_period
+            event.next = None
+            self.add(event)
         update_timer_counter()
 
     def update(self):
