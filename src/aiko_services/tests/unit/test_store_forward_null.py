@@ -12,6 +12,7 @@
 # ~~~~~
 # - Add the receiving end when MVP plan Y4 exists
 
+import os
 import queue
 import time
 import uuid
@@ -250,6 +251,20 @@ def test_unordered_producer_sends_several(link):
     for name in ["a.csv", "b.csv", "c.csv"]:
         write_file(harness.outbox, name, name)
     assert harness.run_until(lambda: len(receiver.names()) == 3, timeout=0.8)
+
+def test_a_segment_above_max_payload_is_rejected(link):
+    """It goes to .rejected/ at once, and the next segments go"""
+
+    harness, receiver, _ = link
+    harness.message.max_payload = 1000
+    write_file(harness.outbox, "a.csv", "x" * 2000)
+    write_file(harness.outbox, "b.csv", "b")
+    assert harness.run_until(lambda: harness.sent() == ["b.csv"])
+    assert receiver.names() == ["b.csv"]
+    assert harness.waiting() == []
+    assert os.listdir(os.path.join(harness.outbox, ".rejected")) == ["a.csv"]
+    assert harness.sender.metrics["rejected_segments"] == 1
+    assert "a.csv" not in harness.sender.retry_after
 
 def test_store_state_is_checked(tmp_path):
     with pytest.raises(ValueError):

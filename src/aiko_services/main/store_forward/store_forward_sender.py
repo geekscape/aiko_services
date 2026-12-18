@@ -49,7 +49,8 @@ from aiko_services.main.store_forward.store_forward_message import (
 __all__ = [
     "StoreForwardSender", "remember", "token",
     "BOOKKEEPING_LIMIT", "QUEUE_ALERT_S", "RETRY_AFTER_S",
-    "RETRY_BACKOFF_MAX_S", "RETRY_BACKOFF_MIN_S", "SENT_DIRECTORY",
+    "REJECTED_DIRECTORY", "REJECTED_DETAILS", "RETRY_BACKOFF_MAX_S",
+    "RETRY_BACKOFF_MIN_S", "SENT_DIRECTORY",
     "SENT_MAX_AGE_S", "SENT_NAMES_LIMIT", "STATE_LIMIT", "STORE_STATES",
     "SWEEP_PERIOD_S"
 ]
@@ -59,6 +60,11 @@ STATE_LIMIT = 3                # last segments kept per store_forwards /
 BOOKKEEPING_LIMIT = 64         # ids remembered for sizes, names, sha256
 SENT_NAMES_LIMIT = 1024        # outbox names already sent: drop oldest
 SENT_DIRECTORY = ".sent"       # under the outbox: acknowledged segments
+REJECTED_DIRECTORY = ".rejected"  # under the outbox: never sendable
+# A failure with one of these details can never succeed: a retry would
+# block the outbox for ever with "ordered".  The segment moves to
+# .rejected/ (created when it is first needed), with an ERROR log
+REJECTED_DETAILS = {("failed_size", "max_payload")}
 RETRY_AFTER_S = 600.0          # server: re-offer a segment not acked by then
 RETRY_BACKOFF_MIN_S = 60.0     # first re-send delay after a failure ...
 RETRY_BACKOFF_MAX_S = 3600.0   # ... doubling up to this (P4: eventual)
@@ -231,7 +237,9 @@ class StoreForwardSender:
                 self.move_to_sent(segment_id)
         if state.startswith(_FAILED_PREFIXES):
             self.add_metric("failures", 1)
-        if state.startswith(_RETRY_STATES):
+        if (event, detail) in REJECTED_DETAILS:
+            self.move_to_rejected(segment_id, state, detail)
+        elif state.startswith(_RETRY_STATES):
             self.schedule_retry(segment_id, state)
         if state.startswith(_FAILED_PREFIXES)  \
             or state in ("done", "acked", "cancelled"):
@@ -478,6 +486,27 @@ class StoreForwardSender:
         self.sent_names.pop(name, None)
         self.retry_backoff.pop(name, None)             # delivered: reset
         self.retry_after.pop(name, None)
+
+    def move_to_rejected(self, segment_id, state, detail):
+        name = self._name_of(segment_id)
+        if not name:
+            return
+        source = os.path.join(self.outbox, name)
+        directory = os.path.join(self.outbox, REJECTED_DIRECTORY)
+        try:
+            os.makedirs(directory, exist_ok=True)
+            if os.path.isfile(source):
+                os.replace(source, os.path.join(directory, name))
+        except OSError as os_error:
+            self.logger.error(f"store_forward {segment_id} {name}: move to "
+                f"{REJECTED_DIRECTORY}/ failed: {os_error}")
+            return self.schedule_retry(segment_id, state)
+        self.add_metric("rejected_segments", 1)
+        self.sent_names.pop(name, None)
+        self.retry_backoff.pop(name, None)
+        self.retry_after.pop(name, None)
+        self.logger.error(f"store_forward {segment_id} {name}: {state} "
+            f"{detail}: moved to {REJECTED_DIRECTORY}/, not sent again")
 
     # Shared state: bounded tables and counters ---------------------------- #
 

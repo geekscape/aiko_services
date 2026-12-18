@@ -13,6 +13,8 @@
 # ~~~~~
 # - Use the receiving end of MVP plan Y4.1 in place of Receiver
 
+import os
+
 import pytest
 
 pytest.importorskip("paho.mqtt.client")
@@ -33,7 +35,7 @@ from aiko_services.tests.store_forward_link_helpers import (
 pytestmark = pytest.mark.skipif(not MOSQUITTO, reason="mosquitto not installed")
 
 LINK_ID = "edge01"
-_MAX_PACKET = 8 * 1024 * 1024    # mosquitto "max_packet_size" for the test
+_MAX_PACKET = 16 * 1024 * 1024   # mosquitto "max_packet_size" for the test
 _QUERY = "keepalive=2&connect_timeout=2"
 _LINK_OPTIONS = {"backoff_minimum": 0.1, "backoff_maximum": 0.5}
 
@@ -73,7 +75,7 @@ def test_files_go_in_order_over_mqtt(link):
 
 def test_a_large_file_over_mqtt(link):
     """mosquitto 2.1 closes a connection that sends a packet larger than
-    "max_packet_size", default 2,000,000 bytes.  This server allows 8 MiB"""
+    "max_packet_size", default 2,000,000 bytes.  This server allows 16 MiB"""
 
     harness, receiver = link["harness"], link["receiver"]
     data = "x" * (4 * 1024 * 1024 + 7)        # a 4.3 MB test file (DY2)
@@ -81,17 +83,27 @@ def test_a_large_file_over_mqtt(link):
     assert harness.run_until(lambda: harness.sent() == ["large.csv"])
     assert receiver.received == [("large.csv", data.encode())]
 
-def test_a_file_above_max_payload_is_not_sent(link):
+def test_a_file_above_max_payload_is_rejected(link):
     harness, receiver = link["harness"], link["receiver"]
     harness.message.max_payload = DEFAULT_MAX_PAYLOAD
     write_file(harness.outbox, "large.csv", "x" * DEFAULT_MAX_PAYLOAD)
     write_file(harness.outbox, "small.csv", "x")
-    assert harness.run_until(
-        lambda: "large.csv" in harness.sender.retry_after)
-    harness.pump(0.5)
-    assert receiver.names() == []             # ordered: small.csv waits
-    assert harness.message.link.is_connected()   # no disconnect
+    assert harness.run_until(lambda: harness.sent() == ["small.csv"])
+    assert receiver.names() == ["small.csv"]   # large.csv was not sent
+    assert os.listdir(os.path.join(harness.outbox, ".rejected")) ==  \
+        ["large.csv"]
     assert harness.message.link.metrics["disconnects"] == 0
+
+def test_a_10_mb_file_over_mqtt(link):
+    """10 MB as one segment: mosquitto "max_packet_size" 16 MiB here"""
+
+    harness, receiver = link["harness"], link["receiver"]
+    data = os.urandom(10 * 1000 * 1000)
+    with open(os.path.join(harness.outbox, "large.csv"), "wb") as file:
+        file.write(data)
+    assert harness.run_until(lambda: harness.sent() == ["large.csv"],
+                             timeout=30.0)
+    assert receiver.received == [("large.csv", data)]
 
 def test_link_fault_then_files_go(link):
     harness, receiver = link["harness"], link["receiver"]
