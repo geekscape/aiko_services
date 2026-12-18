@@ -75,9 +75,9 @@ def _wait_listening(port, process):
     process.kill()
     raise RuntimeError(f"nothing listening on port {port}")
 
-def _start_mosquitto(tmp_path, port, password_file=None):
+def _start_mosquitto(tmp_path, port, password_file=None, extra=""):
     configuration = tmp_path / "mosquitto.conf"
-    text = f"listener {port} 127.0.0.1\n"
+    text = f"listener {port} 127.0.0.1\n{extra}"
     if password_file:
         text += f"allow_anonymous false\npassword_file {password_file}\n"
     else:
