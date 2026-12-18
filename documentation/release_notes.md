@@ -298,6 +298,18 @@ sections are.
 * New tutorial *documentation/tutorials/production_instance.md*: a 24x7
   instance on Linux, with one ProcessManager that systemd starts
 
+* StoreForward link connection, *main/store_forward/link_connection_mqtt.py*:
+  one MQTT client for one StoreForward link to a remote MQTT server,
+  separate from the MQTT connection of the process (P13, ADR-030).  QoS 1,
+  a clean session, its own thread and a bounded queue.  The link reconnects
+  with back-off and jitter, resolves the host name at each connect, and
+  makes its subscriptions again at each connect.  Each accepted message
+  gets one callback: confirmed (PUBACK) or not confirmed.  Its state is a
+  second *Connection* instance, *link.LINK_ID*, with the existing states
+  *NONE* and *TRANSPORT*, and a reason (*tcp*, *timeout*, *refused_N*,
+  *subscribe*, *disconnected*, *stopped*).  The URL is
+  *mqtt://USER@HOST:PORT/?password_file=PATH*
+
 ### Deprecations and compatibility
 
 The wire protocol is unchanged: implementations in other languages and
@@ -429,6 +441,18 @@ remote callers are unaffected.  For Python code:
   the subsystem tests share.  *FrameSource* and *FrameSink* read their
   port name and port type from their own PipelineDefinition.  Thus one
   pair of PipelineElements tests any other PipelineElement
+
+* New *integration/test_link_connection_mqtt.py* tests the StoreForward
+  link connection with mosquitto, through the network chaos monkey: server
+  down at the start (*hardfail*), server unreachable at the start
+  (*blackhole*) and while connected, connections dropped during publishes
+  (*drop_midstream*), server restart, password refused, publish while
+  disconnected, a full queue and a host name that does not resolve
+
+* New *integration/test_mqtt_fault_hypotheses.py* tests the fault
+  hypotheses C1, C2, C5, C6 and C9 of *main/message/mqtt.py*.  Each real
+  fault has a strict *xfail* test.  The results are in
+  *documentation/design/store_forward/mqtt_connection_fault_check.md*
 
 ### Bug Fixes
 

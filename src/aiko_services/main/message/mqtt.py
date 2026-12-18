@@ -12,17 +12,12 @@
 # ~~~~~
 # - Allow default MQTT_HOST and MQTT_PORT to be overridden by CLI parameters
 #
-# - BUG: If on MQTT thread, then if waiting for a condition to change that
-#   depends upon an incoming message, then wait will timeout, because that
-#   incoming message can't be processed.
-#   For example, if wait_disconnected() called whilst on MQTT thread,
-#   then the MQTT broker message for "disconnect" --> on_disconnect()
-#   won't happen.
-#   For example, when Registrar processed "(primary absent)" message and
-#   attempts set_last_will_and_testament(), which causes a wait_disconnected()
-#   whilst on the MQTT thread.
-# - SOLUTION: By default queue all incoming MQTT messages and process on the
-#   main event.loop() !
+# - A wait_*() function called on the MQTT thread can't succeed, because
+#   on_disconnect() and on_publish() run on that thread.  No caller does
+#   this now: process.py queues each incoming message for the event loop,
+#   so the Registrar calls set_last_will_and_testament() on the event loop.
+#   The wait_*() functions still block the caller for up to 2 seconds.
+#   See documentation/design/store_forward/mqtt_connection_fault_check.md
 #
 # - Track which topic subscriptions have succeeded ...
 #     mqtt_client.subscribe() return value is saved (subscribe topic list index)
