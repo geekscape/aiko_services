@@ -19,11 +19,12 @@
 # - Replace "RESULTS" with a Recorder Service, when the golden trace
 #   machinery of the testing strategy (e_06) exists
 
+import threading
 from typing import Tuple
 
 import aiko_services as aiko
 
-__all__ = ["FrameFilter", "FrameSink", "FrameSource",
+__all__ = ["FrameFilter", "FrameSink", "FrameSource", "HeadElement",
            "RESULTS", "do_results_initialize"]
 
 RESULTS = {}
@@ -34,6 +35,8 @@ _run_id = 0
 # "delivered":  stream.frame_id of every Frame that reached FrameSink
 # "stopped":    FrameSink stopped the test
 # "watchdog":   FrameSink stopped the test because the watchdog timer fired
+# "head":       HeadElement calls ("start_stream", "stop_stream"), the
+#               Frames that passed it, and the exception of its thread
 
 # The Aiko Services Process, its event loop and its mailboxes are one per
 # operating system process, but pytest runs every test in that same process.
@@ -46,7 +49,8 @@ def do_results_initialize():
     _run_id += 1
     RESULTS.clear()
     RESULTS.update({"run_id": _run_id,
-        "generated": 0, "delivered": [], "stopped": False, "watchdog": False})
+        "generated": 0, "delivered": [], "stopped": False, "watchdog": False,
+        "head": {"calls": [], "frames": 0, "thread_exception": None}})
     return RESULTS
 
 do_results_initialize()  # "RESULTS" is complete before any test runs
@@ -121,6 +125,38 @@ class FrameFilter(aiko.PipelineElement):
         if not keep_every or stream.frame_id % keep_every:
             return STREAM_EVENTS[str(stream_event)], {}
         return aiko.StreamEvent.OKAY, {"frame": frame}
+
+# --------------------------------------------------------------------------- #
+# HeadElement is a head PipelineElement with no inputs and no outputs, which
+# runs a thread, for example "SendStoreForward" before "(ReadCSVFile ...)".
+# Its thread raises an exception and catches it, as such an element must.
+# Its process_frame() passes each Frame on with no change
+
+class HeadElement(aiko.PipelineElement):
+    def __init__(self, context):
+        context.set_protocol("head_element:0")
+        context.call_init(self, "PipelineElement", context)
+        self.run_id = RESULTS["run_id"]
+
+    def start_stream(self, stream, stream_id):
+        RESULTS["head"]["calls"].append("start_stream")
+        threading.Thread(target=self._thread, daemon=True).start()
+        return aiko.StreamEvent.OKAY, {}
+
+    def _thread(self):
+        try:
+            raise RuntimeError("HeadElement thread: deliberate exception")
+        except RuntimeError as error:
+            RESULTS["head"]["thread_exception"] = str(error)
+
+    def process_frame(self, stream) -> Tuple[aiko.StreamEvent, dict]:
+        if self.run_id == RESULTS["run_id"]:
+            RESULTS["head"]["frames"] += 1
+        return aiko.StreamEvent.OKAY, {}
+
+    def stop_stream(self, stream, stream_id):
+        RESULTS["head"]["calls"].append("stop_stream")
+        return aiko.StreamEvent.OKAY, {}
 
 # --------------------------------------------------------------------------- #
 # FrameSink records the Frames that arrive and stops the test.  The test

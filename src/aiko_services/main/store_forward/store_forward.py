@@ -88,12 +88,10 @@
 
 from abc import abstractmethod
 import os
-import re
 import sys
 import threading
 import time
 from urllib.parse import urlsplit
-import uuid
 
 import click
 
@@ -105,9 +103,14 @@ from aiko_services import __version__
 from aiko_services.main.store_forward.store_forward_message import (
     CHUNK_SIZE, LINK_EVENTS, LINK_ID, MAX_SEGMENT_SIZE, NAME_EVENT,
     PROGRESS_EVENT, RECEIVED_EVENTS, RESUME_EVENT, STORE_FORWARD_EVENTS,
-    FetchJob, SendJob, partial_path,
-    resolve_within, utc_now, valid_segment_name, valid_sha256,
+    FetchJob, partial_path, utc_now, valid_segment_name, valid_sha256,
     valid_segment_id
+)
+from aiko_services.main.store_forward.store_forward_sender import (  # noqa: F401
+    BOOKKEEPING_LIMIT, QUEUE_ALERT_S, RETRY_AFTER_S, RETRY_BACKOFF_MAX_S,
+    RETRY_BACKOFF_MIN_S, SENT_DIRECTORY, SENT_MAX_AGE_S, SENT_NAMES_LIMIT,
+    STATE_LIMIT, SWEEP_PERIOD_S, StoreForwardSender,
+    remember as _remember, token as _token
 )
 
 __all__ = [
@@ -121,38 +124,14 @@ PROTOCOL_TYPE = "store_forward"
 ACTOR_TYPE = "segment_store_forward"
 PROTOCOL = f"{aiko.SERVICE_PROTOCOL_AIKO}/{PROTOCOL_TYPE}:{_VERSION}"
 
-STATE_LIMIT = 3                # last segments kept per store_forwards /
-                               # received / progress table: oldest evicted
-BOOKKEEPING_LIMIT = 64         # ids remembered for sizes, names, sha256
-SENT_NAMES_LIMIT = 1024        # outbox names already sent: drop oldest
-SENT_DIRECTORY = ".sent"       # under the outbox: acknowledged segments
 LINK_TIMEOUT = 10.0            # server: seconds without an Edge poll -> down
-RETRY_AFTER_S = 600.0          # server: re-offer a segment not acked by then
-RETRY_BACKOFF_MIN_S = 60.0     # first re-send delay after a failure ...
-RETRY_BACKOFF_MAX_S = 3600.0   # ... doubling up to this (P4: eventual)
 PARTIAL_MAX_AGE_S = 86400.0    # .part / .meta older than this are swept
-# How long a delivered segment is kept in .sent/, as a receipt.  Zero keeps
-# every one of them, which is what this did before the parameter existed,
-# so an upgrade deletes nothing that nobody asked it to delete.  A host
-# that records continuously wants this set: measured on one such host, the
-# directory grew by 2,563 files and 479 MB in an hour, which fills 863 GB
-# in about 75 days
-SENT_MAX_AGE_S = 0.0
-# A segment that waits in the outbox longer than this sets queue.alert and
-# logs a warning: the link has been down, or too slow, for that long.  Zero
-# turns the alert off
-QUEUE_ALERT_S = 3600.0
 
 # How long a claim on the host asks for, while the outbox has work.  It
 # extends itself, so this is how long the host would stay up if this Actor
 # stopped asking, and not how long the transfer may take.  Zero turns the
 # claim off, which is what a host on mains supply wants
 POWERED_UP_SECONDS = 300.0
-SWEEP_PERIOD_S = 60.0          # how often the partial sweep runs
-_RETRY_STATES = ("failed_", "rejected_busy")  # send outcomes that retry
-
-_FAILED_PREFIXES = ("failed_", "rejected_")
-_LOG_INFO_STATES = {"queued", "offered", "done", "acked", "cancelled"}
 
 _RECEIVED_STATES = {           # Message event -> received.<id>
     "receiving": "receiving",
@@ -162,18 +141,6 @@ _RECEIVED_STATES = {           # Message event -> received.<id>
     "received_failed_timeout": "failed_timeout",
     "received_failed_store": "failed_store"
 }
-
-def _token(text, limit=32):
-    """Reduce free text to one share-safe token, e.g "no poll for 4 s" ->
-    "no_poll_for_4_s"; never starts with digits followed by a colon"""
-
-    token = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(text)).strip("_")[:limit]
-    return token or "-"
-
-def _remember(table, key, value, limit=BOOKKEEPING_LIMIT):
-    table[key] = value
-    while len(table) > limit:
-        del table[next(iter(table))]
 
 # --------------------------------------------------------------------------- #
 
@@ -210,7 +177,7 @@ class SegmentStoreForward(aiko.Actor):
     @abstractmethod
     def acknowledge(self, segment_id, sha256, status):
         """Peer confirms a segment arrived intact.  Arguments: segment_id,
-        sha256 (must match the segment sent), status ("ok").  Wire form:
+        sha256 (must match the segment sent), status ("okay").  Wire form:
         "(acknowledge SEGMENT_ID SHA256 STATUS)".  Outcome: share
         "store_forwards.<id>" acked and the outbox copy moves to .sent/.
         Idempotent.  Projection: command"""
@@ -251,11 +218,10 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
         self.link_timeout = float(parameters.get("link_timeout", LINK_TIMEOUT))
         self.partial_max_age = float(
             parameters.get("partial_max_age", PARTIAL_MAX_AGE_S))
-        self.sent_max_age = float(
-            parameters.get("sent_max_age", SENT_MAX_AGE_S))
-        self.queue_alert_s = float(
-            parameters.get("queue_alert_s", QUEUE_ALERT_S))
-        self._queue_alert = False
+        sent_max_age = float(parameters.get("sent_max_age", SENT_MAX_AGE_S))
+        queue_alert_s = float(parameters.get("queue_alert_s", QUEUE_ALERT_S))
+        retry_backoff_max = float(
+            parameters.get("retry_backoff_max", RETRY_BACKOFF_MAX_S))
 
         # A battery pack is a finite resource, so a host that must stay up
         # for this Actor asks for the time it needs and holds a Lease.  The
@@ -274,15 +240,7 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
         self._jobs = {}            # segment_id -> SendJob | FetchJob
         self._names = {}           # segment_id -> segment name (bounded)
         self._sizes = {}           # segment_id -> size in bytes (bounded)
-        self._sha256 = {}          # segment_id -> sha256 sent (bounded)
-        self._sent_names = {}      # outbox name -> segment_id (bounded)
-        self._pending_outbox = {}  # outbox name -> (size, mtime) seen once
-        self._warned_names = set() # outbox names already reported as bad
-        self._retry_after = {}     # outbox name -> monotonic time to re-send
-        self._retry_backoff = {}   # outbox name -> current back-off seconds
-        self._offered_at = {}      # segment_id -> monotonic time offered
         self._last_sweep = 0.0     # monotonic time of the last partial sweep
-        self._last_sent_sweep = 0.0            # and of the last .sent sweep
         self._link = "unknown"
         self._last_poll = None     # monotonic time of the last Edge poll
         self._metrics = {
@@ -290,7 +248,6 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
             "failures": 0, "rejected_commands": 0, "out_dropped": 0,
             "link_downs": 0, "retries": 0, "sent_swept": 0
         }
-        self._queue_state = None   # last published (depth, oldest_s, bytes)
         self.share.update({                            # initial snapshot
             "source_file": f"v{_VERSION}⇒ {__file__}",
             "role": self.message.role,
@@ -310,7 +267,19 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
             "metrics": dict(self._metrics)
         })
 
-        os.makedirs(os.path.join(self.outbox, SENT_DIRECTORY), exist_ok=True)
+        # The send side (MVP plan Y3.2).  It shares the tables of the
+        # receive side, and the older names stay for the existing tests
+        self.sender = StoreForwardSender(self.ec_producer, self.logger,
+            self.message, self.outbox, sent_max_age=sent_max_age,
+            queue_alert_s=queue_alert_s,
+            retry_backoff_max=retry_backoff_max,
+            on_queue=self._claim_powered_up, metrics=self._metrics,
+            names=self._names, sizes=self._sizes, jobs=self._jobs)
+        self._sha256 = self.sender.sha256
+        self._sent_names = self.sender.sent_names
+        self._retry_after = self.sender.retry_after
+        self._retry_backoff = self.sender.retry_backoff
+        self._offered_at = self.sender.offered_at
         os.makedirs(self.partial_directory, exist_ok=True)
         endpoint = self.message.start(self._http_command, self._message_event)
         endpoint_key = "http_endpoint"  \
@@ -338,35 +307,28 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
                 if self.sent_max_age > 0 else "kept for ever"))
         print(f"MQTT topic: {self.topic_in}")
 
+    # Send parameters: the sender holds them --------------------------------- #
+
+    @property
+    def sent_max_age(self):
+        return self.sender.sent_max_age
+
+    @sent_max_age.setter
+    def sent_max_age(self, value):
+        self.sender.sent_max_age = float(value)
+
+    @property
+    def queue_alert_s(self):
+        return self.sender.queue_alert_s
+
+    @queue_alert_s.setter
+    def queue_alert_s(self, value):
+        self.sender.queue_alert_s = float(value)
+
     # Wire commands (event-loop thread) ------------------------------------- #
 
     def send_segment(self, segment_id, name):
-        if not valid_segment_id(segment_id):
-            return self._reject_command(
-                f"send_segment: bad id {segment_id!r} (hex, 8-32 chars)")
-        if segment_id in self._jobs  \
-            or segment_id in self.share["store_forwards"]:
-            return                                     # idempotent
-        _remember(self._names, segment_id, str(name))
-        path = resolve_within(self.outbox, name)
-        if not path:
-            return self._reject_store_forward(segment_id, "rejected_path",
-                "name must be [A-Za-z0-9_-][A-Za-z0-9._-]* and inside outbox")
-        if not os.path.isfile(path):
-            return self._reject_store_forward(segment_id, "rejected_missing",
-                f"{path} is not a regular file")
-        size = os.path.getsize(path)
-        if size > MAX_SEGMENT_SIZE:
-            return self._reject_store_forward(segment_id, "rejected_size",
-                f"{size} B exceeds {MAX_SEGMENT_SIZE} B")
-        job = SendJob(segment_id, name, path, size)
-        if not self.message.send_segment(job):
-            self._schedule_retry(segment_id, "rejected_busy")
-            return self._reject_store_forward(segment_id, "rejected_busy",
-                "send queue full")
-        self._jobs[segment_id] = job
-        _remember(self._sizes, segment_id, size)
-        self._set_store_forward(segment_id, "queued", f"{size} B")
+        self.sender.send_segment(segment_id, name)
 
     def fetch_segment(self, segment_id, name, size, sha256):
         if not valid_segment_id(segment_id):
@@ -395,37 +357,20 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
         self._set_store_forward(segment_id, "fetching", f"{size} B")
 
     def acknowledge(self, segment_id, sha256, status):
-        if not valid_segment_id(segment_id):
-            return self._reject_command(
-                f"acknowledge: bad id {segment_id!r}")
-        expected = self._sha256.get(segment_id)
-        if expected and expected == sha256 and status == "ok":
-            self._set_store_forward(segment_id, "acked")
-            self.message.cancel(segment_id)           # release any offer
-            self._move_to_sent(segment_id)
-        else:
-            self.logger.warning(f"acknowledge {segment_id} "
-                f"{self._names.get(segment_id, '?')}: ignored, status "
-                f"{status!r}, sha256 {sha256[:12]!r} expected "
-                f"{(expected or '?')[:12]!r}")
+        self.sender.acknowledge(segment_id, sha256, status)
 
     def cancel(self, segment_id):
         if not valid_segment_id(segment_id):
             return self._reject_command(f"cancel: bad id {segment_id!r}")
-        job = self._jobs.get(segment_id)
-        if job:
-            job.cancel.set()
-            self.logger.info(f"cancel {segment_id} {job.name}: requested")
-        self.message.cancel(segment_id)
+        self.sender.cancel(segment_id)
 
     def forget(self, segment_id):
         if not valid_segment_id(segment_id):
             return self._reject_command(f"forget: bad id {segment_id!r}")
-        for table in ("store_forwards", "received", "progress"):
+        self.sender.forget(segment_id)
+        for table in ("received", "progress"):
             if segment_id in self.share[table]:
                 self.ec_producer.remove(f"{table}.{segment_id}")
-        for table in (self._jobs, self._names, self._sizes, self._sha256):
-            table.pop(segment_id, None)
 
     # Message layer hand-off (event-loop thread) ---------------------------- #
 
@@ -446,26 +391,7 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
         name = self._names.get(segment_id, "?")
 
         if event in STORE_FORWARD_EVENTS:
-            state = event
-            if event == "failed_http":
-                state = f"failed_http_{detail}"
-            self._set_store_forward(segment_id, state, detail)
-            if event in ("offered", "done") and valid_sha256(detail):
-                _remember(self._sha256, segment_id, detail)
-            if event == "offered":
-                self._offered_at[segment_id] = time.monotonic()
-            if event == "done":
-                self._add_metric("sent_bytes", self._sizes.get(segment_id, 0))
-                if isinstance(self._jobs.get(segment_id), SendJob):
-                    self._move_to_sent(segment_id)
-            if state.startswith(_FAILED_PREFIXES):
-                self._add_metric("failures", 1)
-            if state.startswith(_RETRY_STATES):
-                self._schedule_retry(segment_id, state)
-            if state.startswith(_FAILED_PREFIXES)  \
-                or state in ("done", "acked", "cancelled"):
-                self._jobs.pop(segment_id, None)
-                self._offered_at.pop(segment_id, None)
+            self.sender.store_forward_event(segment_id, event, detail)
         elif event in RECEIVED_EVENTS:
             state = _RECEIVED_STATES[event]
             self._set_state("received", segment_id, state)
@@ -478,7 +404,7 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
                     f"received {segment_id} {name}: ok, {size} B, "
                     f"sha256 {detail[:12]}, into {self.inbox}")
                 if not self.message.send_command(
-                    f"(acknowledge {segment_id} {detail} ok)"):
+                    f"(acknowledge {segment_id} {detail} okay)"):
                     self.logger.warning(f"received {segment_id} {name}: "
                         "acknowledge not queued (command queue full)")
             elif event.startswith("received_failed"):
@@ -599,95 +525,11 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
         self._post_message(aiko.ActorTopic.IN, "_store_forward_event",
             [str(segment_id), str(event), str(detail)])
 
-    # Outbox watcher (event-loop timer): list only, no hashing or IO ------- #
+    # Outbox watcher (event-loop timer): the sender lists, no hashing or IO
 
     def _outbox_scan(self):
-        try:
-            entries = list(os.scandir(self.outbox))
-        except OSError as os_error:
-            self.logger.warning(f"outbox scan failed: {os_error}")
-            return
-        seen = set()
-        now = time.time()
-        now_monotonic = time.monotonic()
-        depth, oldest, size_total = 0, None, 0
-        for entry in entries:
-            name = entry.name
-            if name.startswith(".")  \
-                or not entry.is_file(follow_symlinks=False):
-                continue
-            stat = entry.stat(follow_symlinks=False)
-            depth += 1                       # in the outbox: not delivered yet
-            size_total += stat.st_size
-            oldest = stat.st_mtime if oldest is None  \
-                else min(oldest, stat.st_mtime)
-            if name in self._sent_names:
-                continue
-            if name in self._retry_after:
-                if now_monotonic < self._retry_after[name]:
-                    continue                 # still backing off
-                del self._retry_after[name]
-            if not valid_segment_name(name):
-                if name not in self._warned_names:
-                    self._warned_names.add(name)
-                    self.logger.warning(f"outbox: ignoring {name!r}, names "
-                        "must match [A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
-                continue
-            signature = (stat.st_size, stat.st_mtime_ns)
-            seen.add(name)
-            if self._pending_outbox.get(name) == signature:  # stable: send
-                del self._pending_outbox[name]
-                segment_id = uuid.uuid4().hex[:12]
-                if name in self._retry_backoff:
-                    self._add_metric("retries", 1)
-                    self.logger.info(
-                        f"retry {name}: re-sending as {segment_id}")
-                self._remember_sent(name, segment_id)
-                self.send_segment(segment_id, name)
-            else:
-                self._pending_outbox[name] = signature   # still being written
-        for name in list(self._pending_outbox):
-            if name not in seen:
-                del self._pending_outbox[name]
-        self._publish_queue(depth, 0 if oldest is None else int(now - oldest),
-            size_total)
-        self._retry_stale_offers(now_monotonic)
-        self._sweep_partial(now_monotonic)
-        self._sweep_sent(now_monotonic)
-
-    # Retry and sweep: nothing stays stuck, nothing grows without bound --- #
-
-    def _schedule_retry(self, segment_id, state):
-        """A send that failed, or an offer never acknowledged, returns to
-        the outbox watcher after a doubling back-off with a fresh id"""
-
-        job = self._jobs.get(segment_id)
-        name = job.name if isinstance(job, SendJob) else None
-        if not name:
-            for sent_name, sent_id in self._sent_names.items():
-                if sent_id == segment_id:
-                    name = sent_name
-        if not name or not os.path.isfile(os.path.join(self.outbox, name)):
-            return                           # nothing left to re-send
-        backoff = self._retry_backoff.get(name, RETRY_BACKOFF_MIN_S / 2)
-        backoff = min(backoff * 2, RETRY_BACKOFF_MAX_S)
-        self._retry_backoff[name] = backoff
-        self._retry_after[name] = time.monotonic() + backoff
-        self._sent_names.pop(name, None)
-        self.logger.warning(f"store_forward {segment_id} {name}: {state}, "
-            f"re-send in {int(backoff)} s")
-
-    def _retry_stale_offers(self, now_monotonic):
-        """Server role: an offer the edge host never fetched and
-        acknowledged within RETRY_AFTER_S is withdrawn and re-offered"""
-
-        for segment_id, offered_at in list(self._offered_at.items()):
-            if now_monotonic - offered_at < RETRY_AFTER_S:
-                continue
-            del self._offered_at[segment_id]
-            self.message.cancel(segment_id)              # withdraw the offer
-            self._schedule_retry(segment_id, "offer_not_acked")
-            self._jobs.pop(segment_id, None)
+        self.sender.scan()
+        self._sweep_partial(time.monotonic())
 
     def _sweep_partial(self, now_monotonic, force=False):
         """Both roles: remove .part and .meta files older than
@@ -715,87 +557,7 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
                 self.logger.warning(f"sweep {entry.name}: {os_error}")
 
     def _sweep_sent(self, now_monotonic, force=False):
-        """Remove delivered segments from .sent/ once they are older than
-        sent_max_age, so that a host which records continuously cannot fill
-        its own disk.
-
-        A segment is here because the far end acknowledged it, so the copy
-        is a receipt and not the data.  Zero keeps every one, which is what
-        this did before the parameter existed.
-
-        Only this directory, and only files: it is under the outbox, which
-        the Actor made itself, but a sweep that deletes is worth the two
-        checks.
-
-        One log line for each sweep, and not for each file.  The partial
-        sweep logs each file because a stale partial is rare.  Here a
-        normal sweep removes thousands, and a line for each would bury
-        everything else in the journal"""
-
-        if self.sent_max_age <= 0:
-            return
-        if not force  \
-            and now_monotonic - self._last_sent_sweep < SWEEP_PERIOD_S:
-            return
-        self._last_sent_sweep = now_monotonic
-        directory = os.path.join(self.outbox, SENT_DIRECTORY)
-        try:
-            entries = list(os.scandir(directory))
-        except OSError:
-            return
-        cutoff = time.time() - self.sent_max_age
-        removed, freed, failed = 0, 0, 0
-        for entry in entries:
-            try:
-                if not entry.is_file(follow_symlinks=False):
-                    continue
-                stat = entry.stat(follow_symlinks=False)
-                if stat.st_mtime >= cutoff:
-                    continue
-                size = stat.st_size
-                os.remove(entry.path)
-                removed += 1
-                freed += size
-            except OSError:
-                failed += 1
-        if removed:
-            self._add_metric("sent_swept", removed)
-            self.logger.info(
-                f"swept {removed} delivered segments from "
-                f"{SENT_DIRECTORY}/, {freed / 1e6:.1f} MB, older than "
-                f"{self.sent_max_age:.0f} s")
-        if failed:
-            self.logger.warning(
-                f"{SENT_DIRECTORY}/ sweep: {failed} could not be removed")
-
-    def _publish_queue(self, depth, oldest_s, size_total):
-        """queue.* only when changed; sampled_utc on every scan"""
-
-        state = (depth, oldest_s, size_total)
-        if state != self._queue_state:
-            self._queue_state = state
-            self.ec_producer.update("queue.depth", str(depth))
-            self.ec_producer.update("queue.oldest_s", str(oldest_s))
-            self.ec_producer.update("queue.bytes", str(size_total))
-        self._check_queue_alert(depth, oldest_s)
-        self.ec_producer.update("sampled_utc", utc_now())
-        self._claim_powered_up(depth)
-
-    def _check_queue_alert(self, depth, oldest_s):
-        """queue.alert true while the oldest waiting segment is older than
-        queue_alert_s; a warning when it rises, information when it clears"""
-
-        alert = self.queue_alert_s > 0 and depth > 0  \
-            and oldest_s > self.queue_alert_s
-        if alert == self._queue_alert:
-            return
-        self._queue_alert = alert
-        self.ec_producer.update("queue.alert", "true" if alert else "false")
-        if alert:
-            self.logger.warning(f"outbox: {depth} segments waiting, oldest "
-                f"{oldest_s} s, above --queue_alert_s {self.queue_alert_s:.0f}")
-        else:
-            self.logger.info("outbox: queue alert cleared")
+        self.sender.sweep_sent(now_monotonic, force)
 
     def _claim_powered_up(self, depth):
         """Hold a claim on the host while segments wait to go, and give it
@@ -817,52 +579,13 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
             self.logger.info("powered up released: the outbox is empty")
             self.ec_producer.update("powered_up", "released")
 
-    def _remember_sent(self, name, segment_id):
-        _remember(self._sent_names, name, segment_id, SENT_NAMES_LIMIT)
-
-    def _move_to_sent(self, segment_id):
-        job = self._jobs.get(segment_id)
-        name = job.name if isinstance(job, SendJob) else None
-        if not name:
-            for sent_name, sent_id in self._sent_names.items():
-                if sent_id == segment_id:
-                    name = sent_name
-        if not name:
-            return
-        source = os.path.join(self.outbox, name)
-        target = os.path.join(self.outbox, SENT_DIRECTORY, name)
-        try:
-            if os.path.isfile(source):
-                os.replace(source, target)
-        except OSError as os_error:
-            self.logger.warning(
-                f"store_forward {segment_id} {name}: move to "
-                f"{SENT_DIRECTORY}/ failed: {os_error}")
-        self._sent_names.pop(name, None)
-        self._retry_backoff.pop(name, None)             # delivered: reset
-        self._retry_after.pop(name, None)
-
     # Shared state: bounded tables and counters ---------------------------- #
 
     def _set_store_forward(self, segment_id, state, detail=""):
-        self._set_state("store_forwards", segment_id, state)
-        name = self._names.get(segment_id, "?")
-        if valid_sha256(detail):
-            detail = f"sha256 {detail[:12]}"
-        if state.startswith(_FAILED_PREFIXES):
-            self._note_error(state, segment_id)
-            self.logger.warning(
-                f"store_forward {segment_id} {name}: {state} {detail}"
-                .rstrip())
-        elif state in _LOG_INFO_STATES:
-            self.logger.info(
-                f"store_forward {segment_id} {name}: {state} {detail}"
-                .rstrip())
-        else:
-            self.logger.debug(f"store_forward {segment_id} {name}: {state}")
+        self.sender.set_store_forward(segment_id, state, detail)
 
     def _reject_store_forward(self, segment_id, state, diagnostic):
-        self._set_store_forward(segment_id, state, f"({diagnostic})")
+        self.sender.set_store_forward(segment_id, state, f"({diagnostic})")
 
     def _set_state(self, table, segment_id, state):
         """Keep each table to the last STATE_LIMIT segments: oldest first"""
@@ -873,20 +596,13 @@ class SegmentStoreForwardImpl(SegmentStoreForward):
         self.ec_producer.update(f"{table}.{segment_id}", state)
 
     def _add_metric(self, name, increment):
-        self._metrics[name] += int(increment)
-        self.ec_producer.update(f"metrics.{name}", str(self._metrics[name]))
+        self.sender.add_metric(name, increment)
 
     def _reject_command(self, diagnostic):
-        self.logger.warning(diagnostic)
-        self._add_metric("rejected_commands", 1)
-        self._note_error("rejected_command")
+        self.sender.reject_command(diagnostic)
 
     def _note_error(self, state, segment_id="-"):
-        """last_error: one token "<state>/<segment id or ->@<utc>"; the
-        diagnosable free text goes to the WARNING log"""
-
-        self.ec_producer.update("last_error",
-            f"{_token(state)}/{segment_id}@{utc_now()}")
+        self.sender.note_error(state, segment_id)
 
 # --------------------------------------------------------------------------- #
 

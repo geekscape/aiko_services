@@ -28,7 +28,6 @@
 #
 # To Do
 # ~~~~~
-# - MQTT push implementation (store_forward_mqtt.py) on aiko.message
 # - ZMQ implementation (store_forward_zmq.py): Aiko Services ZMQ uses 6502
 # - Compose per ADR-022 (above)
 
@@ -77,7 +76,11 @@ LINK_ID = "-"                         # segment_id for link-level events
 STORE_FORWARD_EVENTS = {                   # -> store_forwards.<id>
     "queued", "hashing", "offered", "connecting", "sending", "fetching",
     "verifying", "done", "cancelled", "failed_timeout", "failed_sha256",
-    "failed_http", "rejected_busy"
+    "failed_http", "rejected_busy",
+    # MQTT and null transports (store_forward_mqtt.py): a link fault, and
+    # each "fail REASON" answer from the receiving end
+    "failed_link", "failed_protocol", "failed_size", "failed_decode",
+    "failed_busy", "failed_answer"
 }
 RECEIVED_EVENTS = {                   # -> received.<id>
     "receiving", "received_verifying", "received_ok",

@@ -41,6 +41,7 @@ Navigation: [elements index](../ReadMe.md) ·
 | [scheme_tty](scheme_tty.md) | `tty://` DataScheme — line-oriented interactive terminal input/output |
 | [scheme_zmq](scheme_zmq.md) | `zmq://` DataScheme — out-of-band record transport over ZeroMQ PUSH/PULL |
 | [store_forward_base](store_forward_base.md) | `WriteStoreForward`, `ReadStoreForward`, `CommitStoreForward` — generic segment writer, ordered inbox reader and commit; `TextWriteStoreForward` / `TextReadStoreForward` with `TextCodec` |
+| [store_forward_send](store_forward_send.md) | `SendStoreForward` — sends a store / forward outbox from inside a Pipeline over MQTT, HTTP or a null link, with no SegmentStoreForward Actor |
 | [store_forward_io](store_forward_io.md) | `VideoWriteStoreForward` — DataTarget that groups frames into MP4 segments and writes each closed one into a store / forward outbox |
 | [synthetic_io](synthetic_io.md) | `SyntheticVideoRead` — camera-less video DataSource built on the `synth://` scheme |
 | [text_io](text_io.md) | Text sources, transforms and targets — files, terminal REPL or ZeroMQ; the exemplar element family |

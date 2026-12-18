@@ -202,12 +202,12 @@ def test_store_forward_events_acknowledge_forget(tmp_path):
     assert not os.path.exists(path)                       # moved to .sent
     assert os.path.exists(os.path.join(str(outbox), SENT_DIRECTORY, "notes.txt"))
 
-    actor.acknowledge(GOOD_ID, "b" * 64, "ok")            # wrong sha: ignored
+    actor.acknowledge(GOOD_ID, "b" * 64, "okay")            # wrong sha: ignored
     assert actor.share["store_forwards"][GOOD_ID] == "done"
-    actor.acknowledge(GOOD_ID, sha256, "ok")
+    actor.acknowledge(GOOD_ID, sha256, "okay")
     assert actor.share["store_forwards"][GOOD_ID] == "acked"
     assert message.cancelled == [GOOD_ID]                 # offer released
-    actor.acknowledge(GOOD_ID, sha256, "ok")              # idempotent
+    actor.acknowledge(GOOD_ID, sha256, "okay")              # idempotent
     assert actor.share["store_forwards"][GOOD_ID] == "acked"
 
     actor._store_forward_event(OTHER_ID, "failed_http", "503")
@@ -230,7 +230,7 @@ def test_received_events_send_acknowledge(tmp_path):
     actor._store_forward_event(GOOD_ID, "received_ok", SHA)
     assert actor.share["received"][GOOD_ID] == "ok"
     assert actor.share["metrics"]["received_bytes"] == "300"
-    assert message.commands == [f"(acknowledge {GOOD_ID} {SHA} ok)"]
+    assert message.commands == [f"(acknowledge {GOOD_ID} {SHA} okay)"]
 
     actor._store_forward_event(OTHER_ID, "received_failed_sha256", SHA)
     assert actor.share["received"][OTHER_ID] == "failed_sha256"

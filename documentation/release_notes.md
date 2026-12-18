@@ -310,10 +310,51 @@ sections are.
   *subscribe*, *disconnected*, *stopped*).  The URL is
   *mqtt://USER@HOST:PORT/?password_file=PATH*
 
+* StoreForward sender, *main/store_forward/store_forward_sender.py*: the
+  send logic of the SegmentStoreForward Actor (outbox scan, states, retry,
+  back-off, *.sent/*, *sent_max_age*, *queue.alert*) is now the class
+  *StoreForwardSender*.  The Actor and the *SendStoreForward* element use
+  it.  New options: *retry_backoff_max* (the upper limit of the back-off,
+  default 3600 s), *store_state* (*both*, the default, or *producer*) and
+  *ordered* (default true).  With *producer* and *ordered*, the outbox
+  goes in name order, one segment at a time, and a failed segment blocks
+  the next ones
+
+* StoreForward over MQTT, the sending end,
+  *main/store_forward/store_forward_mqtt.py*.
+  *StoreForwardMessageMQTTClient* publishes each segment as one QoS 1
+  message on its own link connection.  On the same connection, it
+  receives the answer *(acknowledge PROTOCOL ID SHA256 okay)* or
+  *(acknowledge PROTOCOL ID SHA256 fail REASON)*.
+  A confirmed publish gives *offered*.  No answer before *grace_time*
+  gives *failed_timeout* and a resend.  *StoreForwardMessageNull* is the
+  same client over an in-process link, *link_connection_null.py*, for
+  tests.  A message larger than *max_payload* (default 1,900,000 B) is
+  not sent: it gives *failed_size* and moves to *.rejected/* under the
+  outbox, and the next segment goes.  The server mosquitto 2.1 closes a connection
+  that sends a packet larger than its default *max_packet_size*,
+  2,000,000 B.  *documentation/design/store_forward/large_segments_mqtt.md*
+  gives the configuration for segments up to 10 MB.  New events: *failed_link*, *failed_protocol*,
+  *failed_size*, *failed_decode*, *failed_busy*, *failed_answer*
+
+* *SendStoreForward* PipelineElement,
+  *elements/media/store_forward_send.py*: sends an outbox from inside a
+  Pipeline, with no SegmentStoreForward Actor.  It is the head of a first
+  sub-graph, for example *["(SendStoreForward ReadCSVFile)",
+  "(ReadCSVFile TextWriteStoreForward CommitCSVOffsets)"]*.  Its thread
+  runs a *StoreForwardSender* with the *mqtt*, *null* or *http*
+  transport.  It logs each exception and never stops the Stream.  See
+  *documentation/elements/media/store_forward_send.md*
+
 ### Deprecations and compatibility
 
-The wire protocol is unchanged: implementations in other languages and
-remote callers are unaffected.  For Python code:
+The wire protocol is unchanged, except the StoreForward answer (the
+first item below).  For Python code:
+* **Breaking (StoreForward HTTP):** the answer of the server Actor is
+  now *okay*, not *ok*, and *acknowledge()* accepts only *okay*.  The
+  MQTT transport uses the same word.  Upgrade the two ends of a link
+  together.  An answer that is not accepted only causes a resend
+
 
 * **Deprecated (still working in v0.8, removed in the next release):**
   positional construction of eventual-consistency state, for example
@@ -449,12 +490,31 @@ remote callers are unaffected.  For Python code:
   (*drop_midstream*), server restart, password refused, publish while
   disconnected, a full queue and a host name that does not resolve
 
+* New StoreForward sender tests: *unit/test_store_forward_null.py* (the
+  null transport: answers, failures, late answers, order, link faults),
+  *integration/test_store_forward_mqtt.py* (mosquitto, through the
+  network chaos monkey, a 4.3 MB segment) and
+  *subsystem/test_send_store_forward.py* (*SendStoreForward* at the head
+  of a Pipeline).  *subsystem/test_head_subgraph.py* tests a head
+  sub-graph that refers to the head of the next sub-graph
+
+* New *tests/chaos/store_forward_http_gate.py*: an edge and a server
+  SegmentStoreForward Actor over HTTP with large files, a transfer rate
+  phase, and a soak with link, server and edge faults.  It runs any
+  Aiko Services source tree, so that it compares two versions
+
 * New *integration/test_mqtt_fault_hypotheses.py* tests the fault
   hypotheses C1, C2, C5, C6 and C9 of *main/message/mqtt.py*.  Each real
   fault has a strict *xfail* test.  The results are in
   *documentation/design/store_forward/mqtt_connection_fault_check.md*
 
 ### Bug Fixes
+
+* *EventList.reset()* keeps the timer list in time order.  Before, it
+  restarted each timer from now but did not sort the list again, and
+  *loop()* checks only the first timer.  Thus a timer behind a timer
+  with a longer period waited for that timer, once, when *loop()*
+  started.  A StoreForward outbox scan waited 60 s in a test
 
 * *Stream.set_state()* keeps *StreamState.ERROR* and *StreamState.STOP*
   as final states.  Before, its *if / if-else* chain assigned each state
