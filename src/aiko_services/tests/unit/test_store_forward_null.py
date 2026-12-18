@@ -81,6 +81,17 @@ def test_okay_moves_the_file_to_sent(link):
     assert states[-1] == "acked"
     assert harness.sink.share["queue.depth"] == "0"
 
+def test_okay_releases_the_next_file_at_once(link):
+    """After "okay" the next file goes at the next scan, not after the
+    grace_time of the acknowledged send"""
+
+    harness, receiver, _ = link
+    harness.sender.offer_timeout = 60.0
+    for name in ["a.csv", "b.csv", "c.csv"]:
+        write_file(harness.outbox, name, name)
+    assert harness.run_until(lambda: len(harness.sent()) == 3, timeout=2.0)
+    assert harness.sender.jobs == {} and harness.sender.offered_at == {}
+
 def test_one_in_flight_in_name_order(link):
     harness, receiver, _ = link
     for name in ["c.csv", "a.csv", "b.csv"]:

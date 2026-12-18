@@ -186,6 +186,8 @@ class StoreForwardSender:
             self.set_store_forward(segment_id, "acked")
             self.message.cancel(segment_id)           # release any offer
             self.move_to_sent(segment_id)
+            self.jobs.pop(segment_id, None)   # delivered: not in flight
+            self.offered_at.pop(segment_id, None)
             if self.store_state == "producer" and name:
                 self._forget_sends_of(name, except_id=segment_id)
         else:
