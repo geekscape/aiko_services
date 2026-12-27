@@ -81,23 +81,26 @@ pip install -e .          # Install Aiko Services for development
 
 Recommended when making an [Aiko Services release to PyPI](https://pypi.org/project/aiko_services)
 
-Before building, ensure that the release version has been updated and committed
-in **both** of these files ...
+Hatch derives the package version from the Git tag, for example `v0.8`.
+Before building, set and commit `__id__` in `src/aiko_services/__init__.py`,
+then tag the release commit. The build must use the tagged commit, because
+Hatch reads the nearest reachable tag; a later commit builds the next
+development version.
 
-- `src/aiko_services/__init__.py` ... `__version__` and `__id__`
-- `pyproject.toml` ... `version` (used by Hatch for the package version)
-
-**Important:** Always build from a fresh `git clone`, never from a development
-working tree.  Hatch bundles all directory contents into the package, so any
-untracked local files, e.g media files or back-up copies, would be included
+**Important:** Always build from a fresh `git clone` of the release tag, never
+from a development working tree.  Hatch bundles all directory contents into the
+package, so any untracked local files, e.g., media files or back-up copies,
+would be included
 
 ```bash
-git clone https://github.com/geekscape/aiko_services.git aiko_services_release
+git clone --branch v0.8 https://github.com/geekscape/aiko_services.git aiko_services_release
 cd aiko_services_release
 python3 -m venv venv      # Once only
 source venv/bin/activate  # Each terminal session
 pip install -U pip        # Install latest pip
 pip install -U hatch      # Install latest Hatch build and package manager
+git describe --tags       # Must report the release tag, for example "v0.8"
+hatch version             # Must report the release version, for example "0.8"
 hatch run test            # Run the unit test suite (no MQTT server required)
 hatch build               # Build Aiko Services package: dist/*.whl and dist/*.tar.gz
 ```
