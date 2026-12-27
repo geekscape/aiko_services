@@ -909,7 +909,7 @@ class ECProducerTest(Service):
         self.share = {
             "lifecycle": "ready",
             "log_level": get_log_level_name(_LOGGER),
-            "source_file": f"v{_VERSION}⇒ {__file__}",
+            "source_file": f"v{_VERSION}⇒\xa0{__file__}",
             "items": {
                 "key_1": ["item_1a", "item_1b"],
                 "key_2": ["item_2a", "item_2b"]
@@ -934,7 +934,7 @@ class ECConsumerTest(Service):
         self.share_producer = {
             "lifecycle": "ready",
             "log_level": get_log_level_name(_LOGGER),
-            "source_file": f"v{_VERSION}⇒ {__file__}",
+            "source_file": f"v{_VERSION}⇒\xa0{__file__}",
             "ec_producer_pid": ec_producer_pid,
             "ec_producer_sid": ec_producer_sid
         }

@@ -77,7 +77,7 @@ def test_text_codec_round_trip(tmp_path, compress):
     outbox, _, state = _dirs(tmp_path)
     codec = TextCodec(compress=compress)
     writer = SegmentWriter(outbox, "host3", codec, state)
-    text = "﻿" + frame_text(1)
+    text = "\ufeff" + frame_text(1)
     [name] = writer.write(dict(FIELDS, text=text))
     assert name.endswith(".csv.gz" if compress == "gzip" else ".csv")
     header, [frame] = codec.read(os.path.join(outbox, name))
