@@ -12,7 +12,7 @@ source:
 related: [design_overview, service, actor, share, registrar, graph,
   ../../../constitution/adr/ADR-002_SExpressionWireEncoding]
 version: "0.7"
-last_updated: 2026-11-02
+last_updated: 2026-12-30
 ---
 
 # Parser utility (S-expressions)
@@ -117,10 +117,12 @@ expression (see [Dependency](../dependency.md)).
 
 Rendering rules, in order:
 
-- Two kinds of string become a **canonical S-expression symbol**: a
-  string that contains a delimiter (whitespace, `(`, `)`), and a string
-  that *starts with* `digits:`. The byte length prefixes the symbol, so
-  `has space` becomes `9:has space`. A clock time trips the second rule:
+- Three kinds of string become a **canonical S-expression symbol**: a
+  string that contains a delimiter (whitespace, `(`, `)`), a string that
+  *starts with* `digits:`, and a string that *starts with* a quote. The
+  number of characters prefixes the symbol, so `has space` becomes
+  `9:has space`. Text with its quotes, `'q'`, becomes `3:'q'`, because
+  `parse()` removes the quotes of `'q'`. A clock time trips the second rule:
   `08:17:40` becomes `8:08:17:40`, which is correct and round-trips, and
   reads badly. A full ISO 8601 date and time does not trip it, because it
   begins `2026-` and not `2026:`
@@ -155,9 +157,8 @@ Rendering rules, in order:
   `(add ...)`: tolerant where it reads, exact where it writes.
 - Everything else (int, float, bool, ...) is emitted through its `str()` form.
 
-**Parsing.** `parse()` scans the payload character by character,
-recursing on `(`, splitting tokens on whitespace, and recognizing three
-special token forms:
+**Parsing.** `parse()` scans the payload one time, recursing on `(`,
+splitting tokens on whitespace, and recognizing three special token forms:
 
 - `LENGTH:DATA` — canonical symbol: the next `LENGTH` characters are one
   token, delimiters included: `parse("(3:a b 3:c d)")` →
@@ -275,18 +276,22 @@ Design points:
 
 ### Implementation notes
 
-- `parse()` is a single hand-rolled scanner: an index loop with two
-  regex fast-paths tried only at token boundaries —
-  `RE_CANONICAL_SYMBOL = ^(\d+):(.+)` (with `re.DOTALL`, so canonical
-  data may contain newlines) and `RE_STRING = (['"])(.*?)\1`
-  (non-greedy, so quotes cannot be nested or escaped).
+- `_parse_list()` is the scanner of `parse()`. It keeps an index into the
+  payload, and copies no part of the payload except the tokens. Thus the
+  time is proportional to the size of the message.
+- Two special forms are tried only at token boundaries:
+  `RE_LENGTH = (\d+):`, where the data can contain newlines, and
+  `RE_STRING = (['"])(.*?)\1` (non-greedy, so quotes cannot be nested or
+  escaped).
 - `generate_s_expression()` length-prefixes a string when
-  `RE_DELIMITERS = ^\d+:|[\s()]` matches — note the `^\d+:` alternative,
-  which protects data that would otherwise *look like* a length prefix.
-- The empty-string case is handled by emitting a literal ` ""` separator
-  quirk in `generate_s_expression()` (the `character = ' ""'`
-  assignment). It round-trips because `RE_STRING` matches `""` as an
-  empty token.
+  `RE_DELIMITERS = ^\d+:|^['"]|[\s()]` matches. The two alternatives that
+  start with `^` protect data that would otherwise *look like* a length
+  prefix or a quoted string.
+- The empty string is written as `""`. It round-trips because `RE_STRING`
+  matches `""` as an empty token. An empty string that is first in a list
+  has a space before it, `( "" x)`, and `parse()` ignores that space.
+- `tests/unit/parser_reference.py` is a copy of the parser before it became
+  faster. `test_parser.py` compares the two with random payloads.
 - `parse_list_to_dict()` validates pairs strictly (even count, string
   keywords, trailing `:`) and raises `ValueError` — callers that handle
   untrusted payloads should be prepared to catch it.

@@ -101,93 +101,48 @@ def generate_dict_to_list(expression: Dict) -> list:
         result.append(value)
     return result
 
-RE_DELIMITERS = re.compile(r"^\d+:|[\s()]")
+# A length "N:" or a quote at the start, or white space or "(" or ")" anywhere
+RE_DELIMITERS = re.compile(r"""^\d+:|^['"]|[\s()]""")
 
 def generate_symbol(element: str) -> str:
     """One symbol of an S-expression, length-prefixed when it holds a
-    delimiter or could be read as a length itself.  It is what
-    generate_s_expression() does to each of its own symbols, for the
-    places that build an expression by hand"""
+    delimiter, starts with a quote or could be read as a length itself.
+    It is what generate_s_expression() does to each of its own symbols,
+    for the places that build an expression by hand"""
 
     return f"{len(element)}:{element}"  \
         if RE_DELIMITERS.search(element) else element
 
 def generate_s_expression(expression: List) -> str:
-    character = ""
-    payload = "("
+    symbols = []
     for element in expression:
         if isinstance(element, str):
-            element = generate_symbol(element)
-        if isinstance(element, dict):
-            element = generate_dict_to_list(element)
-        if isinstance(element, list) or isinstance(element, tuple):
-            element = generate_s_expression(element)
-        if isinstance(element, str) and element == "":
-            character = ' ""'
-        if element is None:
+            element = generate_symbol(element) if element else '""'
+        elif element is None:
             element = "0:"
-        payload = f"{payload}{character}{element}"
-        character = " "
-    payload = f"{payload})"
-    return payload
+        elif isinstance(element, dict):
+            element = generate_s_expression(generate_dict_to_list(element))
+        elif isinstance(element, (list, tuple)):
+            element = generate_s_expression(element)
+        symbols.append(f"{element}")
+    space = " " if symbols and symbols[0] == '""' else ""  # always sent so
+    return f"({space}{' '.join(symbols)})"
 
-RE_CANONICAL_SYMBOL = re.compile(r"^(\d+):(.+)", re.DOTALL)  # length:data
-RE_STRING = re.compile(r"""(['"])(.*?)\1""")                 # "text" or 'text'
+# Each expression is for match() at an index, so none starts with "^"
+RE_LENGTH = re.compile(r"(\d+):")                 # "N:" before N characters
+RE_STRING = re.compile(r"""(['"])(.*?)\1""")      # "text" or 'text'
+RE_SYMBOL = re.compile(r"[^ \t\n()]+")            # up to the next delimiter
+RE_WHITE_SPACE = re.compile(r"[ \t\n]+")
 
-def parse(payload: str, car_cdr=True, dictionaries_flag=True, _nested=False):
+def parse(payload: str, car_cdr=True, dictionaries_flag=True):
     """An S-expression payload as (car, cdr), or as one list when car_cdr
     is False.  Raises ValueError for a payload that is not well formed: a
     length prefix "N:" with fewer than N characters after it, or a list
     without its closing parenthesis"""
 
-    result = []
-    token = ""
-    i = 0
-    while i < len(payload):
-        if not token:
-            match = RE_CANONICAL_SYMBOL.match(payload[i:])
-            if match:
-                token_length = match.group(1)
-                if int(token_length) > len(match.group(2)):
-                    raise ValueError(
-                        f'Length prefix "{token_length}:" is longer than the '
-                        f'{len(match.group(2))} characters that follow it')
-                if int(token_length) == 0:
-                    token = None
-                else:
-                    token = match.group(2)[:int(token_length)]
-                result.append(token)
-                token = ""
-                i += len(token_length) + 1 + int(token_length)
-                continue
-
-            match = RE_STRING.match(payload[i:])
-            if match:
-                result.append(match.group(2))  # token
-                i += len(match.group(0))       # token_length
-                continue
-
-        c = payload[i]
-        if c == "(":
-            sublist, j = parse(payload[i+1:], _nested=True)
-            i += j
-            result.append(sublist)
-        elif c == ")":
-            if token:
-                result.append(token)
-                token = ""
-            return result, i+1
-        elif c in [" ", "\t", "\n"]:
-            if token:
-                result.append(token)
-                token = ""
-        else:
-            token += c
-        i += 1
-    if _nested:
-        raise ValueError('A list has no closing ")"')
-    if token:
-        result.append(token)
+    result, i, closed = _parse_list(payload, 0)
+    if closed:                         # a ")" that closes no list
+        return result, i
 
     car = ""
     cdr = []
@@ -209,6 +164,57 @@ def parse(payload: str, car_cdr=True, dictionaries_flag=True, _nested=False):
     else:
         cdr.insert(0, car)
         return cdr
+
+def _parse_list(payload: str, i: int) -> Tuple[List, int, bool]:
+    """The elements from index "i" to the ")" that closes their list, the
+    index after it, and whether there was one.  It reads the payload in
+    place: a copy of the remaining text for each element makes the time
+    proportional to the square of the size"""
+
+    result = []
+    token = ""
+    size = len(payload)
+    while i < size:
+        c = payload[i]
+        if c == "(":                   # a token before it continues after it
+            sublist, i, closed = _parse_list(payload, i + 1)
+            if not closed:
+                raise ValueError('A list has no closing ")"')
+            result.append(sublist)
+        elif c == ")":
+            if token:
+                result.append(token)
+            return result, i + 1, True
+        elif c in " \t\n":
+            if token:
+                result.append(token)
+                token = ""
+            i = RE_WHITE_SPACE.match(payload, i).end()
+        else:
+            if not token and c.isdecimal():
+                match = RE_LENGTH.match(payload, i)
+                if match and match.end() < size:
+                    length = int(match.group(1))
+                    i = match.end()
+                    if length > size - i:
+                        raise ValueError(
+                            f'Length prefix "{match.group(0)}" is longer than '
+                            f'the {size - i} characters that follow it')
+                    result.append(payload[i:i + length] if length else None)
+                    i += length
+                    continue
+            elif not token and c in "'\"":
+                match = RE_STRING.match(payload, i)
+                if match:
+                    result.append(match.group(2))
+                    i = match.end()
+                    continue
+            match = RE_SYMBOL.match(payload, i)
+            token += match.group(0)
+            i = match.end()
+    if token:
+        result.append(token)
+    return result, i, False
 
 def parse_float(payload: str, default: float=0.0) -> float:
     try:

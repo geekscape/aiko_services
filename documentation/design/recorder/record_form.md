@@ -1,7 +1,8 @@
 # Recorder: record form on disk
 
-**Status:** Specification, version 1, from Epic E0 (T0.4), 2026-12-29. Waits
-for the project lead's review. No source code implements it.
+**Status:** Specification, version 1, from Epic E0 (T0.4), 2026-12-29.
+`src/aiko_services/main/record_store.py` implements it, from Epic E2. The lock
+is from Epic E3. The write of `update` and `redact` lines is from Epic E6.
 
 **Summary.** The Recorder keeps its records in files of text. Each line is one
 S-expression, with a number and a checksum. This document specifies each type
@@ -24,7 +25,10 @@ on the bus are in [recorder.md](../../concepts/recorder.md).
    character is in it.
 2. One space is between two values. Section 5.3 has the one exception.
 3. The first value is the command word. A reader ignores a word that it does
-   not know, and counts the line.
+   not know, and counts the line. It does the same for a type of mark that it
+   does not know. A known word with one more value is a damaged line, so new
+   data needs a new word or a new type of mark. In an index or a summary, a
+   line that is not known makes File write that file again.
 4. The checksum is the CRC-32 of all bytes before it, which includes the space
    before it. It has eight hexadecimal digits, in lower case.
 5. A reader opens a file as bytes, and divides it only at the byte `0a`. A
@@ -61,7 +65,7 @@ on the bus are in [recorder.md](../../concepts/recorder.md).
 | `(record NUMBER AT SOURCE DATA CHECKSUM)` | A `log` record that is text | `log/N` |
 | `(binary NUMBER AT SOURCE DATA CHECKSUM)` | A payload that is bytes. `DATA` is base64 | `log/N` |
 | `(history NUMBER AT SOURCE KEY DATA CHECKSUM)` | A `history` record | `history/N` |
-| `(update NUMBER AT TARGET DATA CHECKSUM)` | A new value for the record `TARGET` | `KIND/N`, `KIND/changes` |
+| `(update NUMBER AT TARGET DATA CHECKSUM)` | A new value for the record `TARGET`. `DATA` is always text, also if `TARGET` is a `binary` line | `KIND/N`, `KIND/changes` |
 | `(mark NUMBER AT TYPE ... CHECKSUM)` | An event, section 1.4 | `KIND/N`, `KIND/changes` |
 | `(redact NUMBER AT SOURCE DATA CHECKSUM)` | A `record` or `binary` line that was written over | `log/N` |
 | `(redact  NUMBER AT SOURCE KEY DATA CHECKSUM)` | A `history` line that was written over. It has two spaces after the word | `history/N` |
@@ -72,8 +76,11 @@ on the bus are in [recorder.md](../../concepts/recorder.md).
   "Start"). One file has at most 149,797 lines, because the smallest line has
   56 bytes. Thus a number that was lost, or that a client saw before the flush,
   never goes to a different record.
-- *Position.* `(FILE, OFFSET)`: the file number and the offset in bytes of the
-  start of the line. A caller stores it, and does not interpret it.
+- *Position.* `(FILE, OFFSET, NUMBER)`: the file number, the offset in bytes
+  of the start of the line, and the number of the line. A caller stores it, and
+  does not interpret it. If the file is lost, a reader that continues after the
+  position uses `NUMBER` to show how many records are absent. After a write
+  error, a record can be in two files, and each position is correct.
 
 ### 1.4 Marks
 
@@ -81,13 +88,15 @@ on the bus are in [recorder.md](../../concepts/recorder.md).
 |---|---|
 | `(mark NUMBER AT ended SOURCE CHECKSUM)` | The process of `SOURCE` ended. Records that follow are from a different process |
 | `(mark NUMBER AT stop CHECKSUM)` | The Recorder stopped normally |
-| `(mark NUMBER AT abrupt CHECKSUM)` | At this start, `stop` was not the last line. The last records before it can be lost |
+| `(mark NUMBER AT abrupt PREVIOUS CHECKSUM)` | At this start, `stop` was not the last line. The last records before it can be lost. `PREVIOUS` is the largest number before this start, or `none` |
 | `(mark NUMBER AT redact TARGET (PLACE ...) CHECKSUM)` | `TARGET` is redacted. Each `PLACE` is `(FILE OFFSET SIZE)` |
 
 In a `PLACE`, `FILE` is a file number or `changes`. `SIZE` is in bytes, and
 includes the new line character. `stop` and `abrupt` are in each sequence.
 Absent records have no mark in a file: a reader finds them from the numbers.
-The numbers that an `abrupt` mark goes over are not absent records.
+The numbers between `PREVIOUS` and `NUMBER` of an `abrupt` mark are not absent
+records. A reader uses these two numbers, and not 200,000. A later version can
+thus change the jump and the maximum size of a file.
 
 ### 1.5 Examples
 
@@ -102,7 +111,7 @@ The numbers that an `abrupt` mark goes over are not absent records.
 (mark 24 2026-12-29T03:15:08.123456+00:00 stop a73a5dd7)
 (mark 26 2026-12-29T03:20:41.000000+00:00 redact 17 ((1 4096 146) (1 4931 68) (changes 0 68)) ee928700)
 (record 27 2026-12-29T03:15:07.123456+00:00 aiko/robbie/1201/0/log 14:C:\\new\\table 775e6b3a)
-(mark 200027 2026-12-29T03:20:41.000000+00:00 abrupt a64f085b)
+(mark 200028 2026-12-29T03:20:41.000000+00:00 abrupt 27 fd72fb2f)
 (history 3 2026-12-29T03:15:07.123456+00:00 registrar aiko/robbie/1201/1@2026-12-29T01:00:00.000000+00:00 167:(add aiko/robbie/1201/1 camera github.com/geekscape/aiko_services/protocol/actor:0 mqtt pi (ec=true) 2026-12-29T01:00:00.000000+00:00 2026-12-29T03:15:07.100000+00:00) 3d218f43)
 ```
 
@@ -184,21 +193,24 @@ clock went back.
   index cannot show where they are.
 - *A correct index.* All these agree: each checksum, `SIZE` with the size of
   the file, `SOURCES` with the number of `source` lines, and `LINES` with the
-  sum of each `COUNT`. If not, File makes it again.
+  sum of each `COUNT`. One more condition applies if `ABSENT` is 0. Each
+  number from the first to the last then has a line, or an `abrupt` mark in
+  the file goes over it. This finds an index that omits a record and agrees
+  with itself. If one of these is wrong, File makes the index again.
 
 ### 2.3 Summary
 
 One line for each closed file, in the order of the file numbers. One line for
-each start after an abrupt stop, with the number of its `abrupt` mark:
+each start after an abrupt stop, with the numbers of its `abrupt` mark:
 
 ```
 (file FILE SIZE LINES FIRST_NUMBER LAST_NUMBER FIRST_AT LAST_AT ((SOURCE COUNT FIRST_AT LAST_AT) ...) CHECKSUM)
-(start NUMBER AT CHECKSUM)
+(start NUMBER AT PREVIOUS CHECKSUM)
 ```
 
 ```
 (file 0 8388520 56298 0 56297 2026-12-29T03:15:07.123456+00:00 2026-12-29T03:20:41.000000+00:00 ((aiko/robbie/1201/0/log 56290 2026-12-29T03:15:07.123456+00:00 2026-12-29T03:20:41.000000+00:00) (aiko/x/7/0/log 5 2026-12-29T03:15:07.123456+00:00 2026-12-29T03:20:41.000000+00:00)) 19cfc399)
-(start 200027 2026-12-29T03:20:41.000000+00:00 25eb0881)
+(start 200028 2026-12-29T03:20:41.000000+00:00 27 cd08afc0)
 ```
 
 `FIRST_NUMBER` and `LAST_NUMBER` show which file has a record, for `update` and
@@ -213,18 +225,36 @@ At each start, File does these steps in this order, for each kind:
 1. Take the lock. Examine `.root` and the version of the store.
 2. Read the summary, `changes` and the last file. Make each one that is absent
    or damaged again, but not the last file.
-3. Add to `changes` each change in the last file that it does not have. Older
-   files cannot have one, because `changes` is flushed before a file closes.
+3. Add to `changes` each change in the sequence that it does not have. The
+   summary shows which closed files can have one: `LINES` is more than the
+   lines of their sources and `abrupt` marks.
 4. Complete each `redact` mark (section 5).
 5. Find the largest number: in the last file, the summary, `changes`, and each
    `TARGET` in `changes`.
-6. If the store has no line, start with the number 0.
+6. If the store has no line and no summary, start with the number 0. File
+   writes the summary before the first record, so a summary with no line shows
+   that lines were lost.
 7. If the last line of the sequence is a correct `stop` mark with that number,
-   the stop was normal. Continue with the next number, in the same file.
+   the stop was normal. Continue with the next number, in the same file. If
+   that file has a damaged line, continue in the next file.
 8. If not, the stop was abrupt. The next number is the largest one plus
    200,001. If the last file has a damaged line, start the next file. Write
-   `(start NUMBER AT)` to the summary and flush it. Then write the `abrupt`
+   `(start NUMBER AT PREVIOUS)` to the summary and flush it. Then write the `abrupt`
    mark with that number, and flush it.
+
+*Three conditions from the tests of E2:*
+
+- The first record after a start is flushed at once. If not, a kill after a
+  normal start leaves the `stop` mark as the last line. The next start then
+  uses a number again that a client saw.
+- If the newest files are lost with their names, their file numbers are not
+  used again. Each `start` line after the last closed file adds one to the
+  next file number, and so does the start itself.
+- A category can have no directory, or no `.root` in it, after a power failure
+  in the first start. File makes the absent part before it reads. If the file
+  `_hyperspace_/tracked_paths` of `Storage` is not UTF-8 text, `Storage` cannot
+  add an entry. File renames it to `tracked_paths.damaged`, and `Storage`
+  starts a new one.
 
 A normal stop is `(exit)`, Ctrl-C or `SIGTERM`. It writes all records that
 wait, then the `stop` mark, and flushes. A command with `-b` that writes does
@@ -242,7 +272,9 @@ all the steps of a start and of a stop.
    effect, whatever its number.
 5. A number that is not in the sequence and not in `changes` is an absent
    record, unless an `abrupt` mark goes over it. A damaged line is not a
-   record, and its number is thus absent.
+   record, and its number is thus absent. If the newest file is lost with its
+   name, no other file knows its numbers. The next `abrupt` mark goes over them,
+   and is the only sign.
 6. It never gives data from a line with an incorrect checksum.
 
 ## 5. Redact
@@ -253,12 +285,14 @@ all the steps of a start and of a stop.
    its `NUMBER`, and each `update` of it, in the sequence and in `changes`. A
    record can be in two files after a write error, and one of them can be a
    part of a line.
-2. Add one `redact` mark to the sequence and to `changes`. Flush both.
+2. Add one `redact` mark for each record to the sequence and to `changes`.
+   Flush both.
 3. Write over each place. Flush.
 4. Reply.
 
-A request with many numbers does each step one time for all of them, and not
-one time for each number. If a write or a flush fails, the state is `fault` and
+A mark has one `TARGET`. A request with many numbers thus adds many marks. It
+does each step for all of them together, with one flush for each step, and not
+one flush for each number. If a write or a flush fails, the state is `fault` and
 the reply is `(item_count 0)`. File does step 3 again after the fault ends, or
 at the next start.
 
@@ -403,5 +437,16 @@ Mac. The parser was that of commit `b4fe2f3`.
 | 36,000 simulated starts after normal stops, kills, cuts and lost files | No number was used again. With the largest number plus one, it occurred in each of 3,000 rounds |
 | 5,000 redacts of a record that is in two files, with a part of a line in the first | No text left. With one line only: text left in 3,213 rounds |
 
-Not tested: a real power failure, an SD card, the index and the summary at
-their full size. T2.7, T3.11 and T3.12 do that.
+Not tested: a real power failure and an SD card. T3.11 and T3.12 do that.
+
+The Implementation of E2, on the development Mac, 2026-12-30. Two closed files
+of 8 MB and an active one, with 170,050 records of 100 sources:
+
+| Operation | Time |
+|---|---|
+| Flush of one record, and of 1,000 records (median) | 4.5 ms, 6.2 ms |
+| The longest flush. It closes a file, and writes its index and the summary | 43 ms |
+| Start, with 0.6 of a file to read | 274 ms |
+| The newest 256 records of a usual source, and of a rare one | 1.1 ms, 9.8 ms |
+| The newest 4,096 records of all sources | 19 ms |
+| All records | 539 ms |

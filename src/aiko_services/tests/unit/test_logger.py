@@ -160,6 +160,26 @@ def test_a_repeated_record_is_counted_once(make_logger, capsys):
     assert handler.record_repeat_count == 2
     assert len(bus.published) == 1
 
+def test_a_repeated_record_with_arguments_shows_its_count(make_logger, capsys):
+    """The count replaces the message and its "%" arguments"""
+
+    bus = Bus()
+    handler = LoggingHandlerMQTT(bus, TOPIC, "all")
+    handler.repeated_period = 60
+    logger = make_logger(handler)
+
+    logger.info("Frame rate %s", 29.9)
+    logger.info("Frame rate %s", 29.9)
+    handler.record_time -= 61          # the period ends
+    logger.info("Frame rate %s", 29.9)
+
+    assert len(bus.published) == 2
+    assert bus.published[0].endswith("Frame rate 29.9")
+    assert bus.published[1].endswith("Repeated message count: 2")
+    output = capsys.readouterr()
+    assert output.out.endswith("Repeated message count: 2\n")
+    assert output.err == ""            # no TypeError from logging
+
 def test_melbourne_and_london(zone, make_logger):
     """One record on the bus, and the correct local time in two zones"""
 

@@ -5,8 +5,8 @@ the project lead reviewed it. Section 10.6, "What E0 corrected", has the
 differences between this plan and the specification of E0. Section 10.7, "The
 project lead's review of E0", has the decisions of that review. The form on
 disk is in [record form](record_form.md), and the playbooks start at the
-[common steps](playbook_common.md). Epic E1 is done. No other Epic
-starts without approval.
+[common steps](playbook_common.md). Epics E1 and E2 are done. No
+other Epic starts without approval.
 
 **Summary.** In this MVP, the Recorder keeps two kinds of record on disk:
 log records, and the history of Services that are gone. Later it can keep
@@ -84,6 +84,11 @@ Not in this MVP:
 | D26 | `Storage` operates like a file system. It holds entries, and does not know what is in them. Each command, such as `aiko_hyperspace` or `aiko_recorder`, decides that, and commands share a form when it makes sense. The Recorder uses `Storage` as it is today, at version 0, and has seven functions of its own for records. A stored record is redacted, and not removed. This answers Q15 (2026-12-29) | Section 4.2, "Store", and section 4.12. `Storage` gets version 1 only when it is really necessary. The number of functions in P7 is a guide, and not a limit |
 | D27 | `redact` also writes over the text in the files, so that the text is gone from them. This answers Q19 (2026-12-29) | Section 4.12, "Update, redact and roll-ups". It is the one exception to rule 2 of section 4.15. T6.1 tests it. A separate `erase` is not necessary |
 | D28 | The Epic for the store is divided into three: E2, E3 and E6. All Epics have whole numbers in the order of the work, and the tasks follow them. This answers Q20 (2026-12-29) | Section 5, "Epics and tasks", which has the old and new numbers |
+| D29 | A position has the number of its record too: `(FILE, OFFSET, NUMBER)` (2026-12-30) | `list` shows how many records are absent after a position whose file is lost. No line on the disk changes |
+| D30 | An `abrupt` mark, and its line in the summary, have the largest number before the start (2026-12-30) | A later version can change the jump of 200,000 and the maximum size of a file, and still read each older store |
+| D31 | The new value in an `update` is always text, also for a record of bytes (2026-12-30) | E6. The record then has the flag `updated`, and its payload is text |
+| D32 | A `redact` mark has one number. A request with many numbers adds one mark for each (2026-12-30) | E6 |
+| D33 | The defect of `tracked_paths` in `Storage`, which HyperSpace also has, is corrected immediately after the MVP (2026-12-30) | Section 9, item 25 |
 
 ## 3. What the source does today
 
@@ -322,8 +327,8 @@ names its response topic (P3), and `record` is on the FunctionGate allow list
   ```
 
 - *Order and position.* The order in the sequence is the arrival order of all
-  sources, and no clock can change it (D3). A position is the file number and
-  the offset.
+  sources, and no clock can change it (D3). A position is the file number,
+  the offset, and the number of the record.
 - *Index and summary.* They only make a read faster. File makes the index when
   a file closes, then adds one line to the summary. The index of the active
   file is in memory. If an index or the summary is absent or incomplete, File
@@ -822,8 +827,8 @@ records are hard to change later, so E2 includes them:
    position, with the oldest record first
 3. Each `add`, `update` and `redact` gets a new, higher
    position in its sequence. A position is never used again. In a permanent
-   store, this is also true after a restart. For File it is the file number
-   and the offset. A caller stores it, and does not interpret it
+   store, this is also true after a restart. For File it is the file number,
+   the offset and the number of the record (D29). A caller stores it, and does not interpret it
 4. A caller can ask that data is on disk before the reply
 
 ### 4.9 Protocol versions
@@ -1847,7 +1852,8 @@ question goes here.
 
 ## 9. Follow-up work, not in this MVP
 
-The first item is urgent and important. It starts immediately after the MVP:
+Two items start immediately after the MVP. The first is the repair of `Storage`
+and HyperSpace, item 25 (D33). It is small. The second is urgent and important:
 **E11, a log for each Service** (section 4.7). E12 is next. The other items
 are:
 
@@ -1906,7 +1912,20 @@ are:
 23. `_repeated_record()` in `logger.py`. When a repeated record has `%`
     arguments, the line `Repeated message count` is lost, and Python prints a
     `TypeError`. The message changes and the arguments stay. E1 found this,
-    and it is older than E1
+    and it is older than E1. Corrected on 2026-12-30, before T2.1
+24. `_repeated_record()` compares the message before Python puts the `%`
+    arguments in it. Thus `"Frame %d"` with 1 and then 2 is one repeated
+    record, and the second text is lost. The project lead decides if the
+    complete text must be compared
+25. `Storage` reads `_hyperspace_/tracked_paths` for each new entry. A byte in
+    it that is not UTF-8 text stops all new entries, and `Storage` does not
+    flush it. E2 found this. The record store puts a damaged one aside
+    (section 3, "Start and stop", of [record form](record_form.md)).
+    HyperSpace has the same problem and no repair. *This starts immediately
+    after the MVP (D33).* The work is: `Storage` reads the list so that a
+    damaged line does not stop it, writes and flushes it safely, and can make
+    it again from the entries. Tests of damage are part of it. The record store
+    then does not need its own repair
 
 Items 19 to 22 are from the review of E0. Each one is separate work with its
 own pull request, and in a different session.

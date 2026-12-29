@@ -210,6 +210,7 @@ class LoggingHandlerMQTT(logging.Handler):
             if repeated:
                 if repeated_message:
                     record.msg = repeated_message
+                    record.args = None  # they belong to the replaced message
                 else:
                     return
 
