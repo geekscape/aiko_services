@@ -1906,7 +1906,11 @@ are:
 23. `_repeated_record()` in `logger.py`. When a repeated record has `%`
     arguments, the line `Repeated message count` is lost, and Python prints a
     `TypeError`. The message changes and the arguments stay. E1 found this,
-    and it is older than E1
+    and it is older than E1. Corrected on 2026-12-30, before T2.1
+24. `_repeated_record()` compares the message before Python puts the `%`
+    arguments in it. Thus `"Frame %d"` with 1 and then 2 is one repeated
+    record, and the second text is lost. The project lead decides if the
+    complete text must be compared
 
 Items 19 to 22 are from the review of E0. Each one is separate work with its
 own pull request, and in a different session.
