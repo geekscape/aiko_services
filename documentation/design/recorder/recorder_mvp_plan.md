@@ -5,8 +5,8 @@ the project lead reviewed it. Section 10.6, "What E0 corrected", has the
 differences between this plan and the specification of E0. Section 10.7, "The
 project lead's review of E0", has the decisions of that review. The form on
 disk is in [record form](record_form.md), and the playbooks start at the
-[common steps](playbook_common.md). No source code has changed. No Epic after
-E0 starts without approval.
+[common steps](playbook_common.md). Epic E1 is done. No other Epic
+starts without approval.
 
 **Summary.** In this MVP, the Recorder keeps two kinds of record on disk:
 log records, and the history of Services that are gone. Later it can keep
@@ -1903,6 +1903,10 @@ are:
     process that continues. Today `Service.stop()` ends the process. This
     changes `FUNCTIONS_FRAMEWORK`, the Display, the power manager, ADR-025 and
     protocol versions
+23. `_repeated_record()` in `logger.py`. When a repeated record has `%`
+    arguments, the line `Repeated message count` is lost, and Python prints a
+    `TypeError`. The message changes and the arguments stay. E1 found this,
+    and it is older than E1
 
 Items 19 to 22 are from the review of E0. Each one is separate work with its
 own pull request, and in a different session.
