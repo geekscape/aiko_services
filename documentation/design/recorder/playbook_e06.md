@@ -40,7 +40,7 @@ Paths are relative to `src/aiko_services/`. Unit tests are in `tests/unit/`.
 | `test_a_place_that_moved` | `changes` is made again, and then the start. No other line is damaged |
 | `test_a_redacted_key_is_stored_again` | The record stays redacted |
 | `test_a_change_with_no_reply` | The command says that the result is not known, and ends with status 1. The same command again gives the same result |
-| `test_a_change_with_no_permission` | `(item_count 0)`, one warning, and no byte of the store changes |
+| `test_a_change_with_no_permission` | FunctionGate denies `update` and `redact`: one warning, no reply, and no byte of the store changes |
 | `test_the_ring_buffer_changes_too` | `lru_cache.TOPIC` does not show the text |
 
 **T6.2** Commands. Files: `main/recorder_cli.py`, `concepts/recorder.md`. Tests
@@ -53,7 +53,8 @@ in `test_recorder_cli.py`:
 | `test_b_while_a_recorder_holds_the_lock` | An error, and no change |
 | `test_redact_shows_the_records_and_asks` | With no answer or `n`, no change. `--yes` does not ask |
 | `test_redact_says_what_it_cannot_do` | The text names backups, copies that were sent, old blocks, and the key and source that stay |
-| `test_allow_change_is_not_a_shared_variable` | A client cannot set it |
+| `test_a_write_to_allow_change_has_no_effect` | A client cannot set it, and the Recorder publishes the value in force |
+| `test_a_change_that_is_not_allowed` | The command reads `allow_change`, sends no request, names `--allow_change` in its error, and ends with status 1 |
 
 ## 3. Proof
 

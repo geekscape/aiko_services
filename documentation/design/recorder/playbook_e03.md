@@ -30,17 +30,17 @@ and integration tests in `tests/integration/`.
 | Task | Files | Tests, and what each asserts |
 |---|---|---|
 | T3.1 `remove_message_handler()` | `main/process.py` | `test_process_message_handler.py`, new. `test_remove_a_wildcard`, `test_remove_a_binary_topic`, `test_a_message_after_the_removal_is_ignored`, `test_a_second_handler_stays`, `test_add_again_after_the_removal`. `test_recorder.py`: `test_overlapping_filters_store_a_record_one_time` |
-| T3.2 `recorder:1` | `main/recorder.py` | `test_recorder.py`. `test_the_protocol_is_version_1`, `test_the_allow_list`: `exit` is on it and `stop` is not. `test_exit_is_a_normal_stop`, `test_record_stop_keeps_the_stored_records` |
-| T3.3 Write and restore | `main/recorder.py` | `test_recorder_store.py`, new. `test_records_are_there_after_a_start`. `test_the_restore_at_start_has_a_bound`: 8 files at most. `test_low_space_stops_storage_and_starts_it_again`: change `storage_free`. `test_a_disk_fault_does_not_stop_the_recorder`. `test_no_store_operates_as_before`. `test_a_second_recorder_does_not_start`. `test_sigterm_is_a_normal_stop`: the last line is a `stop` mark. `test_a_copy_of_a_store_is_refused`. `test_a_moved_store_operates_after_root_is_changed` |
-| T3.4 Two times | `main/recorder.py` | `test_recorder_store.py`. `test_the_arrival_time_is_stored`. `test_the_time_of_the_sender_stays_in_the_text`, exactly as it arrived |
-| T3.5 `record restore` and `record list` | `main/recorder.py`, `main/discovery.py` (one correction) | `test_recorder_requests.py`, new. `test_restore_with_each_limit`, `test_reply_limit_changes_while_it_operates`, `test_a_filter_with_wildcards`, `test_records_that_wait_are_in_the_reply`, `test_list_the_sources`. `test_a_refused_request_gets_item_count_0`: one case for each reason of the contract. `test_discovery.py`: `test_a_response_before_item_count_is_not_a_reply`, `test_a_lost_response_ends_in_the_timeout` |
-| T3.6 Shared variables | `main/recorder.py` | `test_recorder_store.py`. `test_each_state`, one case for each value of `storage.state`. `test_a_write_to_a_state_variable_has_no_effect`. `test_a_parameter_out_of_range`. `test_a_value_that_is_not_available_is_absent` |
+| T3.2 `recorder:1` | `main/recorder.py` | `test_recorder.py`. `test_the_protocol_is_version_1`, `test_the_allow_list`: `exit` is on it and `stop` is not. Only functions that exist are on it. `test_exit_is_a_normal_stop`, `test_record_stop_keeps_the_stored_records` |
+| T3.3 Write and restore | `main/recorder.py` | `test_recorder_restore.py`, new. `test_records_are_there_after_a_start`. `test_the_restore_at_start_has_a_bound`: 8 files at most. `test_low_space_stops_storage_and_starts_it_again`: change `storage_free`. `test_a_disk_fault_does_not_stop_the_recorder`. `test_no_store_operates_as_before`. `test_a_second_recorder_does_not_start`. `test_sigterm_is_a_normal_stop`: the last line is a `stop` mark. `test_a_copy_of_a_store_is_refused`. `test_a_moved_store_operates_after_root_is_changed` |
+| T3.4 Two times | `main/recorder.py` | `test_recorder_restore.py`. `test_the_arrival_time_is_stored`. `test_the_time_of_the_sender_stays_in_the_text`, exactly as it arrived |
+| T3.5 `restore` and `list` | `main/recorder.py`, `main/discovery.py` (one correction) | `test_recorder_requests.py`, new. `test_restore_with_each_limit`, `test_reply_limit_changes_while_it_operates`, `test_a_filter_with_wildcards`, `test_records_that_wait_are_in_the_reply`, `test_list_the_sources`. `test_a_refused_request_gets_item_count_0`: one case for each reason of the contract. `test_discovery.py`: `test_a_response_before_item_count_is_not_a_reply`, `test_a_lost_response_ends_in_the_timeout` |
+| T3.6 Shared variables | `main/recorder.py` | `test_recorder_restore.py`. `test_each_state`, one case for each value of `storage.state`. `test_a_write_to_a_state_variable_has_no_effect`. `test_a_parameter_out_of_range`. `test_a_value_that_is_not_available_is_absent` |
 | T3.7 Form of a reply | `main/recorder.py` | `test_recorder_requests.py`. `test_difficult_text_in_a_reply`: a colon at the end, quotes, new lines, parentheses, empty. `test_64_records_in_each_message`. `test_one_large_record_is_one_message`. Integration, `test_recorder_mqtt.py`, new: `test_a_receiver_that_stops_for_1_s_gets_4096_records` |
-| T3.8 End marks | `main/recorder.py` | `test_recorder_store.py`. `test_an_absent_makes_an_ended_mark`. `test_two_processes_with_one_topic_path`. `test_an_absent_of_a_topic_that_is_not_recorded` makes no mark |
+| T3.8 End marks | `main/recorder.py` | `test_recorder_restore.py`. `test_an_absent_makes_an_ended_mark`. `test_two_processes_with_one_topic_path`. `test_an_absent_of_a_topic_that_is_not_recorded` makes no mark |
 | T3.9 Command line | `main/recorder.py`, `main/recorder_cli.py` (new), `main/log_model.py` (new, the merge class), `pyproject.toml` if the entry point moves, `ide/tui/dashboard/recorder_plugin.py` (text only), `concepts/recorder.md` | `test_recorder_cli.py`, new: each option, the seven earlier forms of the command, and `test_no_command_uses_the_store_without_b`, which makes each open of the store an error. `test_a_timeout_shows_the_part_that_arrived`: the first, a middle and the last message are lost. The exit status is 1. `test_log_model.py`, new: merge, duplicates that are equal records, order. `test_topic_filter.py`, new: the MQTT rules for `+` and `#`. Integration: `test_follow_while_files_close` |
 | T3.10 `doctor` | `main/recorder_cli.py` | `test_recorder_doctor.py`, new. One test for each line of the table in section 4.16. `test_the_exit_status`. `test_doctor_changes_nothing` |
 | T3.11 Abrupt stops | `tests/integration/test_recorder_abrupt_stop.py`, new | `test_sigkill_at_random_times`: 200 stops, and each confirmed record is there. On a Raspberry Pi, a script for 20 power removals |
-| T3.12 Measurements | `tests/performance/recorder_store.py`, new | A table: rate, memory, disk use, flush time, start time, size of the summary, a read of a source with few records |
+| T3.12 Measurements | `tests/performance/recorder_performance.py`, new | A table: rate, memory, disk use, flush time, start time, size of the summary, a read of a source with few records |
 
 ## 3. Proof
 
@@ -86,7 +86,7 @@ abrupt stop, and shows no `FAULT`.
 
 ## 5. Not in this Epic
 
-- `record store`, and the kind `history` (E5)
+- `store`, and the kind `history` (E5)
 - `update` and `redact`, `add`, and `--allow_change` (E6)
 - Metrics other than `metrics.pending` and `metrics.not_stored` (E8)
 - A log topic for each Service (E11)

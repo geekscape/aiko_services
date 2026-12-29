@@ -60,7 +60,7 @@ Not in this MVP:
 | D2 | `RecorderImpl` has a reference to a `Storage`, and is not itself a `Storage`. All `Storage` Implementations are pluggable, and problems in `Storage` are corrected there, when a command needs it (D26). The MVP uses `file:` only (2026-12-29). This replaces the first decision, SQLite by default | SQLite and memory Implementations, in E12, after the MVP |
 | D3 | A merged log is in order of arrival at the Recorder, on the Recorder's clock | Design UTC log records at the source as soon as possible, and keep the arrival order |
 | D4 | A log query matches the exact topic path: one run of a process. A terminated Service is selected from the History pane | Design how a restarted Service is recognized: a different process id, the same persona (deferred amendment DA-2) |
-| D5 | One request, `record`, has the kind as an argument. For the kind `history`, another Service stores and restores its own records. For the kind `log`, the Recorder listens to topics (section 4.1, "Recorder functions") | More kinds of history, each with its own source, and the kinds in section 4.5, "Record kinds after the MVP" |
+| D5 | Each request has the kind of record as an argument (D34). For the kind `history`, another Service stores and restores its own records. For the kind `log`, the Recorder listens to topics (section 4.1, "Recorder functions") | More kinds of history, each with its own source, and the kinds in section 4.5, "Record kinds after the MVP" |
 | D6 | All record kinds have CRUD, where Read is List. Storage is permanent, and nothing expires. Tests can use a store that is not permanent, and a roll-up can always replace old records with a summary (section 4.12, "Update, redact and roll-ups") | The MVP has all four for `log` and `history` (D18). Then summaries for each new kind |
 | D7 | One storage mechanism. `Storage` becomes the store of StoreForward, and starts with `StorageFileImpl`. `file:` is the first scheme that operates for both. `otlp://` becomes a Forward scheme (2026-12-29) | After the MVP. E2 starts with File, and includes the four properties in section 4.8, "One store for the Recorder and StoreForward" |
 | D8 | An incompatible change to an Interface or protocol, in syntax or semantics, increases its version. `registrar` changes from 2 to 3 (2026-12-29, section 4.9, "Protocol versions") | The rule becomes part of the Constitution |
@@ -89,6 +89,7 @@ Not in this MVP:
 | D31 | The new value in an `update` is always text, also for a record of bytes (2026-12-30) | E6. The record then has the flag `updated`, and its payload is text |
 | D32 | A `redact` mark has one number. A request with many numbers adds one mark for each (2026-12-30) | E6 |
 | D33 | The defect of `tracked_paths` in `Storage`, which HyperSpace also has, is corrected immediately after the MVP (2026-12-30) | Section 9, item 25 |
+| D34 | The Recorder has five functions, `store`, `restore`, `list`, `update` and `redact`, and not one function `record` with a sub-command. This agrees with each other Interface, and FunctionGate can allow or deny each one (2026-12-30) | Section 4.1, "Recorder functions". E3 makes `restore` and `list`, E5 `store`, and E6 `update` and `redact` |
 
 ## 3. What the source does today
 
@@ -118,9 +119,9 @@ SQLite, and E3 for File.
 ```
  Services ── /log ───────────────────► Recorder ──► Storage (File)
                                           │
- Registrar ── (record store history) ─────┤             removals, with UTC
- Registrar ◄─ (record restore history) ───┤             at start
- Dashboard ◄─ (record restore log) ───────┘             earlier log records
+ Registrar ── (store history) ────────────┤             removals, with UTC
+ Registrar ◄─ (restore history) ──────────┤             at start
+ Dashboard ◄─ (restore log) ──────────────┘             earlier log records
      ▲─────── /log, direct from each Service            live log records
 ```
 
@@ -139,20 +140,20 @@ The Recorder gets records in two ways:
   Recorder, and asks for them when it starts. The MVP uses this for the kind
   `history`, and the Registrar is the first such Service.
 
-One function, `record`, is added to the `Recorder` Interface. Each request
-names its response topic (P3), and `record` is on the FunctionGate allow list
-(P12).
+Five functions are added to the `Recorder` Interface (D34). Each request names
+its response topic (P3). `store`, `restore` and `list` are on the FunctionGate
+allow list (P12). `update` and `redact` are on it only with `--allow_change`.
 
 ```
-(record store   RESPONSE_TOPIC KIND SOURCE ((KEY VALUE) ...))     Create
-(record restore RESPONSE_TOPIC KIND (SOURCE ...) COUNT DURATION)  Read
-(record list    RESPONSE_TOPIC KIND (SOURCE ...))                 List
-(record update  RESPONSE_TOPIC KIND ((NUMBER VALUE) ...))         Update
-(record redact  RESPONSE_TOPIC KIND (NUMBER ...))                 Delete
+(store   RESPONSE_TOPIC KIND SOURCE ((KEY VALUE) ...))     Create
+(restore RESPONSE_TOPIC KIND (SOURCE ...) COUNT DURATION)  Read
+(list    RESPONSE_TOPIC KIND (SOURCE ...))                 List
+(update  RESPONSE_TOPIC KIND ((NUMBER VALUE) ...))         Update
+(redact  RESPONSE_TOPIC KIND (NUMBER ...))                 Delete
 
-(record store   RESPONSE_TOPIC history registrar ((KEY VALUE) ...))
-(record restore RESPONSE_TOPIC history (registrar)     256 *)
-(record restore RESPONSE_TOPIC log     (LOG_TOPIC ...) 256 *)
+(store   RESPONSE_TOPIC history registrar ((KEY VALUE) ...))
+(restore RESPONSE_TOPIC history (registrar)     256 *)
+(restore RESPONSE_TOPIC log     (LOG_TOPIC ...) 256 *)
 ```
 
 - `KIND` is one kind for each request. The MVP has `log` and `history`. For
@@ -414,7 +415,7 @@ affect the design:
   the connection state for that.
 
 **Store.** `service_remove()` stamps the UTC time and puts the record in the
-Registrar's history, as today. The Registrar then sends `(record store ...)`.
+Registrar's history, as today. The Registrar then sends `(store ...)`.
 The record has both UTC times, so the Recorder does not ask for them. The
 live `(remove ...)` message does not change (D1). `time_add` is the time when
 this Registrar first knew the Service. After a Registrar starts again, that is
@@ -441,14 +442,14 @@ to the MQTT server and back.
   `remove_handler()`. `service_add()` and `service_remove()` call it, after
   they change the directory.
 - The handlers get the same six-field list and the same proxy. The proxy
-  sends `record` correctly, because the method and the message have the same
-  name.
+  sends `store` and `restore` correctly, because each method and its message
+  have the same name.
 - Only the primary has Services in its directory, so only the primary asks.
   A secondary that becomes the primary discovers the Recorder when the
   Recorder registers with it.
 
-**Restore.** When the Registrar discovers a Recorder, it sends `(record
-restore ...)` and merges the reply. If no complete reply comes in 5 s, it asks
+**Restore.** When the Registrar discovers a Recorder, it sends
+`(restore ...)` and merges the reply. If no complete reply comes in 5 s, it asks
 one more time, then logs a warning. It then asks each 60 s. When a Recorder is killed and started again, the
 remove handler cancels a request that waits, and the add handler asks the new
 process. With more than one Recorder, the Registrar uses the first one that it
@@ -544,7 +545,7 @@ publishes no removal, and the history does not show it.
 ### 4.4 Dashboard log
 
 **Discovery of the Recorder.** The Dashboard uses `do_discovery()`, with a
-filter for the Recorder protocol. The proxy that it gives sends `record`.
+filter for the Recorder protocol. The proxy that it gives sends `restore`.
 
 - The Dashboard starts discovery once, when it starts, and not when the Log
   page opens. In a test on 2026-12-29, a handler that was added after the
@@ -842,7 +843,7 @@ compatible, and does not increase the version (`s_02`).
 | Protocol | Change | Version | Epic |
 |---|---|---|---|
 | `registrar` | History fields 7 and 8 change from monotonic numbers to UTC. The syntax stays, and the meaning changes | 2 to 3 | E5 |
-| `recorder` | `record_stop` keeps the stored records. The documents say "forget" today. `record` is added | 0 to 1 | E3 |
+| `recorder` | `record_stop` keeps the stored records. The documents say "forget" today. `store`, `restore`, `list`, `update`, `redact` and `exit` are added | 0 to 1 | E3 |
 | `storage` | No change in the MVP (D26) | 0 | |
 | `store_forward` | A segment can be a range of a file, which an older receiver would put in its inbox as a complete file | 0 to 1 | After the MVP |
 | `ec_producer`, `ec_consumer`, `hyperspace` | None | No change | |
@@ -855,15 +856,15 @@ compatible, and does not increase the version (`s_02`).
   documents and the tests change together with the behavior.
 - *`s_02` names `record` already.* Its Recorder entry has
   `record(topic_filter)` and `stop(recording_id)`. The source has
-  `record_start` and `record_stop` for those. T0.3 changes the entry, so that
-  `record` has only the meaning of this plan.
+  `record_start` and `record_stop` for those. T0.3 changes the entry. After
+  D34, no function has the name `record`.
 - *Different versions together.* A Service reports a Registrar with a
   different version as an error, and still registers. The new `ServicesCache`
   reads `registrar:2` too, and shows its history times as not known.
 - *Discovery.* A `ServiceFilter` compares the complete protocol text. In a
   test on 2026-12-29, a filter for `recorder:1` did not find `recorder:0`, and
   a filter with no version found neither. That is correct here, because
-  `recorder:0` has no `record`. The Registrar and the Dashboard ask for
+  `recorder:0` has no `restore`. The Registrar and the Dashboard ask for
   `recorder:1`.
 - *Log records.* These have no `protocol:version`, but E1 changes the form of
   their time, and E11 changes their topic. In the MVP, readers accept both
@@ -993,9 +994,10 @@ by the project lead on 2026-12-29). All record kinds thus have CRUD.
   again.
 - *Memory.* The changes are in memory. A request has at most 4,096 of them. The
   Recorder changes the record in its ring buffer too.
-- *Permission (P12).* The Recorder refuses `update` and `redact` from the bus,
-  unless it runs with `--allow_change`. This is a command-line option only,
-  because each client on the bus can change a shared variable.
+- *Permission (P12).* FunctionGate denies `update` and `redact`, unless the
+  Recorder runs with `--allow_change`. This is a command-line option only. The
+  shared variable `allow_change` shows it, and a write to that variable has no
+  effect. FunctionGate sends no reply, so a client reads the variable first.
 - *Directly on the store.* Only `aiko_recorder update -b` and `redact -b` do
   this, because a person must ask for it (D23). They take the lock, and stop
   with an error if a Recorder holds it.
@@ -1286,7 +1288,7 @@ runs the Recorder. It becomes a command with sub-commands, as
 | `list [SOURCE ...]` | List the sources: kind, number of records, first and last time | MVP |
 | `read [SOURCE ...]` | Show records, as `tail` and `tail -f` do | MVP |
 | `doctor` | Examine the store and the Recorder, and report each problem | MVP |
-| `add SOURCE KEY VALUE` | Create one `history` record, with `record store` | MVP |
+| `add SOURCE KEY VALUE` | Create one `history` record, with `store` | MVP |
 | `update NUMBER VALUE` | Change the value of a stored record | MVP |
 | `redact NUMBER ...` | Hide the text of stored records, permanently. It shows them, and asks first, unless `--yes` is given | MVP |
 
@@ -1343,7 +1345,7 @@ aiko_recorder read -b --since 3d --level ERROR   the files, with no Recorder
 | `--store` | With `-b`, a store at a different location |
 | `--timeout`, `-t` | Seconds to wait for the complete reply. 5 by default |
 
-- *Through the Recorder.* `read` sends `record restore`. A reply has at most
+- *Through the Recorder.* `read` sends `restore`. A reply has at most
   `reply_limit` records, and the command applies `--until`, `--level` and
   `--grep` to them. If the reply was limited, the command says so, because
   older records can also agree with the filters.
@@ -1428,7 +1430,7 @@ request. It ends with a conclusion, then a stop for review.
 | E12 | SQLite and memory Implementations of `Storage` | | E2 | 4.2 Store |
 
 E1 is before E3, so that the store never holds local times. E6 is after E5,
-because `aiko_recorder add` uses `record store`, which E5 makes. E7 is after
+because `aiko_recorder add` uses `store`, which E5 makes. E7 is after
 E5, because the History pane uses the result of E5. E9 is after E8, because
 the page shows the metrics. Both are before E10, so that the final tests use
 them.
@@ -1564,8 +1566,8 @@ decision, and the Epic must confirm each one:
   storage and start it again, and do not fill a disk. E8 adds the other
   metrics
 - T3.4 The Recorder stores the time of the sender, and also its arrival time
-- T3.5 `record restore` for `log`, with `reply_limit`, and
-  `aiko_recorder read` as its first client. `record list` for the sources, with
+- T3.5 `restore` for `log`, with `reply_limit`, and
+  `aiko_recorder read` as its first client. `list` for the sources, with
   the same limit.
   Tests change `reply_limit` while the Recorder operates. Correct
   `do_request()` for a lost `(item_count N)`. Tests lose each message of a
@@ -1606,7 +1608,7 @@ decision, and the Epic must confirm each one:
 - T5.1 Registrar stamps UTC in history with `datetime_now_utc_iso()`, makes
   each history message with `generate()` as it does for `add`, and
   `list --history` shows local time (`--utc` for the stored form)
-- T5.2 `record store` and `record restore` for `history`. Tests send the same
+- T5.2 `store` and `restore` for `history`. Tests send the same
   records again, and records in a different order
 - T5.3 `do_discovery()` with a local source in the Registrar. Tests give the
   local and the MQTT source the same events, and compare the handler calls
@@ -1630,8 +1632,8 @@ decision, and the Epic must confirm each one:
   4.13, "Shared variables")
 
 ### E6. Change stored records (G1)
-- T6.1 `update` and `redact` in the Recorder's functions, and in the `record`
-  function
+- T6.1 `update` and `redact` in the `RecordStore`, and as functions of the
+  Recorder
   (section 4.12, "Update, redact and roll-ups"). Tests compare a store with a
   simple model, after random changes and many starts. They also damage each
   copy of a change, send a change with no permission, and store a redacted key
@@ -1975,10 +1977,10 @@ its design section. This section is the record.
 | P4 | History merges by union on a key. No clock is compared across hosts. The demotion uses the order of announcements from one MQTT server | E4 corrects the result of the election, and not its cause |
 | P5 | Discovery by protocol in all three directions. The source of a history is a protocol name | A history for each Service waits for DA-2 |
 | P6 | The Recorder is an Actor, and is discovered and observed as other Services are | The Dashboard is not a Service today |
-| P7 | `RecorderImpl` has a `Storage`. Implementations are pluggable. The Recorder Interface gets one function | `Storage` has 10 functions. The number in P7 is a guide (D26) |
+| P7 | `RecorderImpl` has a `Storage`. Implementations are pluggable. The Recorder Interface gets six functions, each with one purpose (D34) | `Storage` has 10 functions. The number in P7 is a guide (D26) |
 | P9 | Each buffer has a bound and a policy: ring buffers, the LRU cache, replies, open files, keys, history that waits, and disk space | Mailboxes have no bound today. Storage is permanent, so disk use has a limit but no removal |
-| P10 | One request, one record form, one storage mechanism, and the functions of `utc_iso8601.py` again | None. `Storage` does not change (D26) |
-| P12 | `record` is on the allow list. Names from the bus are checked. No data from the bus is evaluated | Each client on the bus can store and read history, as it can read the live log. The answer is CP-C |
+| P10 | One set of functions for all kinds, one record form, one storage mechanism, and the functions of `utc_iso8601.py` again | None. `Storage` does not change (D26) |
+| P12 | Each function is on the allow list by its name, and `update` and `redact` only with `--allow_change` (D34). Names from the bus are checked. No data from the bus is evaluated | Each client on the bus can store and read history, as it can read the live log. The answer is CP-C |
 | P13 | Records stay at their site. Live logs across a link use the recorded exception. StoreForward moves records later | After the MVP |
 
 P8 does not apply. No rule of the Design Principles changes in this MVP. The

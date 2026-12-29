@@ -386,6 +386,7 @@ after a client writes to it. Numbers arrive as text when a client writes them.
 | `storage.url` | State | The store. Absent with `--no_store` | `file:/home/pi/.aiko_services/recorder/aiko/` |
 | `storage.damaged` | State | Number of damaged lines that File found | `0` |
 | `storage.lost` | State | Number of absent records that File found | `0` |
+| `allow_change` | State | `true` with `--allow_change`, if not `false`. From E6 | `false` |
 | `registrar` | State | Topic path of the primary that it follows | `aiko/robbie/1100/1` |
 | `filters`, `lru_cache.TOPIC` | State | As today | |
 | `metrics.pending` | Progress | Records that wait to go to disk | `14` |
