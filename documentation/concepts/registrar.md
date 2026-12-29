@@ -346,7 +346,7 @@ primary, also after two of them promote themselves.
 
 ### Records in the Recorder
 
-The Registrar uses `record store` and `record restore` with the kind `history`
+The Registrar uses `store` and `restore` with the kind `history`
 and the source `registrar` (see the [Recorder](recorder.md) specification).
 
 | Value | Form |
@@ -355,8 +355,8 @@ and the source `registrar` (see the [Recorder](recorder.md) specification).
 | `VALUE` | The complete `(add ...)` message of the `history` reply, as one text |
 
 ```
-(record store aiko/robbie/1100/1/store/7 history registrar ((aiko/robbie/1201/1@2026-12-29T01:00:00.000000+00:00 167:(add aiko/robbie/1201/1 camera github.com/geekscape/aiko_services/protocol/actor:0 mqtt pi (ec=true) 2026-12-29T01:00:00.000000+00:00 2026-12-29T03:15:07.100000+00:00))))
-(record restore aiko/robbie/1100/1/restore/8 history (registrar) 256 *)
+(store aiko/robbie/1100/1/store/7 history registrar ((aiko/robbie/1201/1@2026-12-29T01:00:00.000000+00:00 167:(add aiko/robbie/1201/1 camera github.com/geekscape/aiko_services/protocol/actor:0 mqtt pi (ec=true) 2026-12-29T01:00:00.000000+00:00 2026-12-29T03:15:07.100000+00:00))))
+(restore aiko/robbie/1100/1/restore/8 history (registrar) 256 *)
 ```
 
 - *Merge.* The union by `KEY`. A stored record never changes, so repeated, late

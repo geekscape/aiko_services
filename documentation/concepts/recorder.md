@@ -240,8 +240,8 @@ of the records on disk, and each shared variable, are in
 needs the project lead's approval.
 
 **Summary.** The Recorder keeps log records on disk, and the history of other
-Services, for example the Registrar. One function, `record`, stores, restores,
-lists, updates and redacts records.
+Services, for example the Registrar. The functions `store`, `restore`, `list`,
+`update` and `redact` use these records.
 
 ### Requirements
 
@@ -256,7 +256,7 @@ lists, updates and redacts records.
 | R7 | With no store, or with a disk fault, the Recorder operates as `recorder:0` does | E3 |
 | R8 | A client can repeat a `store` request. For the newest 4,096 keys of each history, and for each redacted key, that has no effect. The Recorder loads these keys at its start | E5 |
 | R9 | A redacted text is not in a reply, and not in the files of the store | E6 |
-| R10 | `update` and `redact` from the bus are refused, unless the Recorder runs with `--allow_change` | E6 |
+| R10 | `update` and `redact` from the bus are denied, unless the Recorder runs with `--allow_change` | E6 |
 | R11 | Data from the bus is never evaluated, and never becomes a file name | E2, E3 |
 | R12 | Each buffer and each reply has a bound | E3 |
 
@@ -264,23 +264,28 @@ lists, updates and redacts records.
 
 | Function | Change from `recorder:0` |
 |---|---|
-| `record(operation, topic_response, kind, ...)` | New |
+| `store(topic_response, kind, source, records)` | New, from E5 |
+| `restore(topic_response, kind, sources, count, duration)` | New, from E3 |
+| `list(topic_response, kind, sources)` | New, from E3 |
+| `update(topic_response, kind, changes)` | New, from E6. Denied with no `--allow_change` |
+| `redact(topic_response, kind, numbers)` | New, from E6. Denied with no `--allow_change` |
 | `record_start(topic_path_filter)` | None |
 | `record_stop(topic_path_filter)` | It stops recording, and the stored records stay |
 | `exit()` | New. It ends the process, after a normal stop of the store. `aiko_recorder exit` sends `(exit)` |
 | `stop()` | Refused. It is not on the allow list, because `exit` has the one name for this function |
 
-The first four, and `set_log_level`, are the allow list (P12).
+The allow list (P12) has `set_log_level` and each function except `stop`.
+`update` and `redact` are on it only with `--allow_change`.
 `recorder_handler` is not on it.
 
 ### Requests
 
 ```
-(record store   TOPIC_RESPONSE KIND SOURCE ((KEY VALUE) ...))
-(record restore TOPIC_RESPONSE KIND (SOURCE ...) COUNT DURATION)
-(record list    TOPIC_RESPONSE KIND (SOURCE ...))
-(record update  TOPIC_RESPONSE KIND ((NUMBER VALUE) ...))
-(record redact  TOPIC_RESPONSE KIND (NUMBER ...))
+(store   TOPIC_RESPONSE KIND SOURCE ((KEY VALUE) ...))
+(restore TOPIC_RESPONSE KIND (SOURCE ...) COUNT DURATION)
+(list    TOPIC_RESPONSE KIND (SOURCE ...))
+(update  TOPIC_RESPONSE KIND ((NUMBER VALUE) ...))
+(redact  TOPIC_RESPONSE KIND (NUMBER ...))
 ```
 
 | Value | Form |
@@ -320,10 +325,13 @@ usual form that `do_request()` reads.
   all of them or refuses the request. For `update` and `redact`, `COUNT` is the
   number of records that the request changed, or that already had this change.
 - *Refused.* The reply is `(item_count 0)`, and the Recorder logs a warning
-  with the reason. It refuses a kind or operation that it does not have, and
-  a value that is not correct. It also refuses when it has no store, when
-  the state is `stopped` or `fault`, and a change with no `--allow_change`. An empty result of
-  `restore` or `list` is also `(item_count 0)`.
+  with the reason. It refuses a kind that it does not have, and a value that is
+  not correct. It also refuses when it has no store, and when the state is
+  `stopped` or `fault`. An empty result of `restore` or `list` is also
+  `(item_count 0)`.
+- *Denied.* FunctionGate denies a function that is not on the allow list. The
+  Recorder logs a warning and sends no reply. Thus a client reads the shared
+  variable `allow_change` before it sends `update` or `redact`.
 - *`TIME`* is the arrival time in UTC. The time of the sender is in the text
   of the log record.
 - *`NUMBER`* is permanent. After an abrupt stop, the Recorder does not use the
