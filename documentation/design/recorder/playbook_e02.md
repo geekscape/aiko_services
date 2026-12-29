@@ -1,6 +1,6 @@
 # Playbook E2: a safe store for records
 
-**Status:** Approved 2026-12-30. T2.1 is done. **Model:** Opus 5.6.
+**Status:** Approved 2026-12-30. T2.1 to T2.8 are done. **Model:** Opus 5.6.
 **Review:** Fable 5.2, for the record form and the file layout. **Needs:** E0.
 Read [the common steps](playbook_common.md) first.
 
@@ -49,6 +49,56 @@ Expected: all pass, in less than 60 s. `git diff --stat` shows no change in
 
 For each rule 1 to 8, the report says which test failed when the rule was taken
 out, and how often the damage occurred.
+
+**Report, 2026-12-30.** Each rule was taken out of the Implementation, one at a
+time, and the record tests were run. The names below are without `test_`.
+
+| Rule taken out | Tests that failed | One of them |
+|---|---|---|
+| 1. Checksum, number | 8, 7 | `one_byte_changes`, `each_file_is_removed` |
+| 2. Only add | 8 | `the_last_write_is_cut_at_each_byte` |
+| 3. Flush of the file, of its name | 9, 3 | `a_power_failure` in both |
+| 4. Next file after damage | 5 | `start_after_damage_uses_the_next_file` |
+| 5. Next file after an error | 11 | `an_error_in_each_write_flush_and_rename` |
+| 6. A read continues | 5 | `a_read_continues_after_damage` |
+| 7. Examine the index, and each record from it | 1, 2 | `an_index_that_omits_a_record_is_not_used`, `an_index_with_a_wrong_place_is_not_used` |
+| 8. Mark, jump of the numbers | 11, 12 | `no_number_is_used_again` in both |
+
+How often the damage occurred in one run:
+
+| Test | Damage |
+|---|---|
+| Last write cut at each byte | 253 cuts, 249 incomplete lines |
+| Power failure | 80 stores. 275 files with a different end, 115 names lost or old |
+| One byte changed | 275, and at most 2 records lost for each |
+| A block becomes zero | 160, and at most 6 records lost for each |
+| Each file removed | 26 |
+| Errors | 100 in a write, 100 in a flush, 63 in the flush of a name, 22 in a rename |
+
+The random power failure test also passed with 32 other seeds, 150 stores each.
+
+**Review, 2026-12-30.** Fable 5.2 found no difference between the bytes and the
+contract in 143,027 random lines. It found these defects, which are corrected
+and have tests:
+
+- A `changes` file that lost complete lines was used as it was.
+- The only file of a kind became empty, and its numbers started again at 0.
+- After a normal stop, File continued in a file with a damaged line.
+- A line that is not a list, with a correct checksum, stopped the start.
+
+Four items change the contract, and wait for the project lead:
+
+1. *Position.* If the file of a position is lost, `list` after that position
+   cannot show how many records are absent. A position with the number,
+   `(FILE, OFFSET, NUMBER)`, corrects this. No line on the disk changes. It
+   must be decided before E3, because callers store positions.
+2. *`abrupt` mark.* It does not have the size of the jump, so 200,000 and the
+   maximum of 8 MB can never change. `(mark NUMBER AT abrupt PREVIOUS)` has it.
+   It must be decided before the first store in use.
+3. *`update` of a `binary` record.* The contract does not say if its `DATA` is
+   text or base64. It must be decided before E6.
+4. *`redact` of many numbers.* Section 5.1, "Order of the steps", has one mark
+   for one request, and the mark has one `TARGET`. It must be decided before E6.
 
 ## 4. Traps
 

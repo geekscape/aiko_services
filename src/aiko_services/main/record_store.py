@@ -179,7 +179,7 @@ def read_line(line):
                 at = None
             values = values[2:]
         return _read_values(word, number, at, values)
-    except (ValueError, RecursionError):
+    except (RecursionError, TypeError, ValueError):
         return None
 
 def _read_values(word, number, at, values):
@@ -261,6 +261,10 @@ class RecordStore(Interface):
         None is given when the record is not stored: it is larger than a
         file, or too many records wait because the disk has an error.
 
+        A number is final only after flush() gives True.  Do not give it to a
+        client before that: if no flush succeeds after a start, the next
+        start can use the number again.
+
         "source" and "key" have 1 to 256 characters, with no control
         character and no colon at the end.  If not, it is a ValueError"""
 
@@ -268,7 +272,8 @@ class RecordStore(Interface):
     def list(self, kind, sources=None, count=None, after=None):
         """A list of Record, oldest first.  "sources" has exact names, and
         None is all of them.  "count" selects the newest records, and a mark
-        is not counted.  Records that wait for flush() are included.
+        is not counted.  Records that wait for flush() are included, after
+        the first flush() that succeeds.
 
         "after" is the position of a record: the list starts with the record
         after it, and "count" then selects the oldest ones.  BEGINNING is
@@ -389,6 +394,8 @@ class RecordStoreFileImpl(RecordStore):
     def __init__(self, context, storage, file_size=FILE_SIZE,
         read_only=False, host=None):
 
+        if file_size > FILE_SIZE:              # NUMBER_JUMP depends on it
+            raise ValueError(f'"file_size" is larger than {FILE_SIZE}')
         self._read_only = read_only
         self._check_root()
         host = host if host else Host()
@@ -581,13 +588,14 @@ def _read_index(pieces):
         word, (count, offsets) = parse(
             f"{texts[-1]})", dictionaries_flag=False)
         contents.offsets[None] = list(map(int, offsets))
+        count = int(count)
     except (RecursionError, TypeError, ValueError):
         return None
     counts = [entry[0] for entry in contents.sources.values()]
     is_correct = word == "other" and len(contents.sources) == sources and  \
-        [*counts, int(count)] ==  \
+        [*counts, count] ==  \
             [len(offsets) for offsets in contents.offsets.values()] and  \
-        sum(counts) + int(count) == lines
+        sum(counts) + count == lines
     if absent == 0:                  # each number has a line, or a jump
         is_correct &= (last - first + 1 - lines) % NUMBER_JUMP == 0
     return contents if is_correct else None
@@ -707,9 +715,11 @@ class _Sequence:
                     for piece in self._changes.values()]
         in_use = self._active is not None and last == self._highest
 
+        # The summary is on the disk before the first record.  If it is there
+        # and no line is, then lines were lost
         is_new = self._highest in (-1, 0) and not numbers and  \
-            (self._highest == -1 and not self._has("summary")
-             or in_use and self._active.damaged == 0)
+            not self._has("summary") and  \
+            (not in_use or self._active.damaged == 0)
         if is_new:
             self._summary_ok = os.path.isfile(self._path("summary"))
             self._changes_ok = os.path.isfile(self._path("changes"))
@@ -717,8 +727,10 @@ class _Sequence:
         self._next_number = largest + 1
         if is_new or in_use and self._active.is_stop and  \
             self._active.last == largest:
-            if in_use:
+            if in_use and self._active.damaged == 0:
                 self._continue_active()
+            else:
+                self._leave_active()
         else:
             self._start_after_abrupt_stop(in_use)
         self.flush()
@@ -787,8 +799,8 @@ class _Sequence:
         ids = [self._id_of(name) for name in ("summary", "changes")]
         if self._summary_id != ids:            # "read_only" loads often
             self._summary_id = ids
-            self._load_changes()
             self._load_summary()
+            self._load_changes()
         self._complete_summary()
         self._highest = max([-1, *files, *self._closed])
 
@@ -826,8 +838,9 @@ class _Sequence:
                 self._add_closed(self._index_of(file))
 
     def _load_changes(self):
-        """Older files cannot have a change that "changes" does not have,
-        because it is flushed before a file closes.  The last one can"""
+        """The last file can have a change that "changes" does not have.  An
+        older file has one only if "changes" lost it, also at the end of a
+        line.  The summary shows which files can have a change"""
 
         self._changes = {}
         self._changes_ok = os.path.isfile(self._path("changes"))
@@ -837,7 +850,7 @@ class _Sequence:
                 self._changes_ok = False
             elif line.number is not None:
                 self._changes[line.number] = piece
-        for file in self._files[-1:] if self._changes_ok else self._files:
+        for file in self._files:
             for piece in self._changes_in(file):
                 number = read_line(piece[:-1]).number
                 if number not in self._changes:
@@ -853,6 +866,14 @@ class _Sequence:
                 self._redacted.add(line.values[1])
 
     def _changes_in(self, file):
+        contents = self._closed.get(file)
+        if contents and contents.size == self._size_of(file):
+            others = contents.lines -  \
+                sum(entry[0] for entry in contents.sources.values())
+            others -= sum(contents.first <= number <= contents.last
+                          for number in self._starts)
+            if others <= 0:
+                return []
         offsets = self._index_of(file).offsets.get(None, [])
         return [piece for _, piece in self._pieces_at(file, offsets)
                 if _target_of(read_line(piece[:-1])) >= 0]
@@ -1166,11 +1187,16 @@ class _Sequence:
     def _save_summary(self):
         if self._summary_ok:
             return
-        lines = [(contents.last, 1, contents.file, _file_line(contents))
-                 for contents in self._closed.values()]
-        lines += [(number, 0, 0, _close_line(f"(start {number} {at}"))
-                  for number, at in self._starts.items()]
-        self._replace("summary", b"".join(line[-1] for line in sorted(lines)))
+        lines = []
+        starts = sorted(self._starts.items(), reverse=True)
+        for file, contents in sorted(self._closed.items()):
+            while starts and starts[-1][0] <= contents.last:
+                number, at = starts.pop()
+                lines.append(_close_line(f"(start {number} {at}"))
+            lines.append(_file_line(contents))
+        lines += [_close_line(f"(start {number} {at}")
+                  for number, at in reversed(starts)]
+        self._replace("summary", b"".join(lines))
         self._summary_ok = True
 
 # Read
@@ -1436,8 +1462,14 @@ class _Sequence:
     def _check_names(self, report):
         """A file that was made and is not there now"""
 
-        for file in sorted(set(range(self._highest + 1)) - set(self._files)):
-            report["problems"].append((str(file), "the file is absent"))
+        expected = 0
+        for file in [*self._files, self._highest + 1]:
+            if file > expected:
+                name = str(expected) if file == expected + 1  \
+                    else f"{expected} to {file - 1}"
+                report["problems"].append(
+                    (name, "absent, or it was never made"))
+            expected = file + 1
         for name, is_correct in (
             ("summary", self._summary_ok), ("changes", self._changes_ok)):
             if not is_correct:

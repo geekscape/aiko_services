@@ -855,6 +855,86 @@ def test_the_start_adds_a_change_that_changes_does_not_have(make):
     make(file_size=SIZE).close()
     assert data_of("changes") == b"".join(lines)
 
+@pytest.mark.parametrize("cut", [0, 1])
+def test_changes_that_lost_complete_lines_is_made_again(make, cut):
+    """Each line that is left is correct"""
+
+    store = make(file_size=SIZE)
+    for index in range(3):
+        store.add("log", A, f"text {index}")
+    store.flush()
+    kill(store)
+    lines = [change(3, 1), change(4, 2, mark="redact")]
+    with open("log/0", "ab") as file:
+        file.write(b"".join(lines))
+    store = make(file_size=SIZE)
+    for index in range(40):
+        store.add("log", A, "x")
+    store.close()
+    with open("log/changes", "wb") as file:
+        file.write(b"".join(lines[:cut]))
+    for read_only in (True, False):
+        store = make(file_size=SIZE, read_only=read_only)
+        assert value_of(store, 1) == ("new", "updated")
+        assert value_of(store, 2) == (None, "redacted")
+        store.close()
+    assert data_of("changes") == b"".join(lines)
+
+def test_the_only_file_becomes_empty(make):
+    """Its numbers and positions are not used again"""
+
+    store = make()
+    for index in range(3):
+        store.add("history", A, "value", "key")
+    store.close()
+    os.truncate("history/0", 0)
+    store = make()
+    assert store.add("history", A, "new", "key") > 200_000
+    store.flush()
+    assert store.check()["history"]["abrupt"]
+    store.close()
+
+def test_a_damaged_line_before_a_stop_mark(make):
+    """Rule 4: no new record goes after damaged bytes"""
+
+    store = make()
+    for index in range(5):
+        store.add("log", A, f"text {index}")
+    store.close()
+    damage(0, 2)
+    before = data_of(0)
+    store = make()
+    assert store.add("log", A, "new") == 6            # the stop was normal
+    store.close()
+    assert data_of(0) == before and files() == [0, 1]
+    assert marks(make().list("log")) == [(2, 1)]
+
+def test_a_line_that_is_not_a_list_does_not_stop_the_store(make):
+    """The checksum is correct"""
+
+    fill(make)
+    close_line = record_store_module._close_line
+    with open(f"log/{files()[-1]}", "ab") as file:
+        for text in ("hello", "((x) 1 AT a", "()", "(", ""):
+            file.write(close_line(text))
+    with open("log/1.index", "ab") as file:
+        file.write(close_line("(other (1) (2)"))
+    store = make(file_size=SIZE)
+    assert len(payloads(store.list("log", [A, B]))) == 59
+    store.close()
+
+def test_a_large_file_number_and_a_large_file_size(make):
+    fill(make)
+    newest = files()[-1]
+    with open("log/3000000", "w"):
+        pass
+    store = make(file_size=SIZE)
+    assert (f"{newest + 1} to 2999999", "absent, or it was never made") in  \
+        store.check()["log"]["problems"]
+    store.close()
+    with pytest.raises(ValueError):
+        make(file_size=record_store_module.FILE_SIZE + 1)
+
 def test_check_changes_nothing(make):
     """Each byte and each time stays, also when there are problems"""
 

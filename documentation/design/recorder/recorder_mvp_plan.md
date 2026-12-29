@@ -5,8 +5,8 @@ the project lead reviewed it. Section 10.6, "What E0 corrected", has the
 differences between this plan and the specification of E0. Section 10.7, "The
 project lead's review of E0", has the decisions of that review. The form on
 disk is in [record form](record_form.md), and the playbooks start at the
-[common steps](playbook_common.md). Epic E1 is done. No other Epic
-starts without approval.
+[common steps](playbook_common.md). Epics E1 and E2 are done. No
+other Epic starts without approval.
 
 **Summary.** In this MVP, the Recorder keeps two kinds of record on disk:
 log records, and the history of Services that are gone. Later it can keep
@@ -1911,6 +1911,11 @@ are:
     arguments in it. Thus `"Frame %d"` with 1 and then 2 is one repeated
     record, and the second text is lost. The project lead decides if the
     complete text must be compared
+25. `Storage` reads `_hyperspace_/tracked_paths` for each new entry. A byte in
+    it that is not UTF-8 text stops all new entries, and `Storage` does not
+    flush it. E2 found this. The record store puts a damaged one aside
+    (section 3, "Start and stop", of [record form](record_form.md)).
+    HyperSpace has the same problem and no repair
 
 Items 19 to 22 are from the review of E0. Each one is separate work with its
 own pull request, and in a different session.

@@ -1,7 +1,8 @@
 # Recorder: record form on disk
 
-**Status:** Specification, version 1, from Epic E0 (T0.4), 2026-12-29. Waits
-for the project lead's review. No source code implements it.
+**Status:** Specification, version 1, from Epic E0 (T0.4), 2026-12-29.
+`src/aiko_services/main/record_store.py` implements it, from Epic E2. The lock
+is from Epic E3. The write of `update` and `redact` lines is from Epic E6.
 
 **Summary.** The Recorder keeps its records in files of text. Each line is one
 S-expression, with a number and a checksum. This document specifies each type
@@ -24,7 +25,10 @@ on the bus are in [recorder.md](../../concepts/recorder.md).
    character is in it.
 2. One space is between two values. Section 5.3 has the one exception.
 3. The first value is the command word. A reader ignores a word that it does
-   not know, and counts the line.
+   not know, and counts the line. It does the same for a type of mark that it
+   does not know. A known word with one more value is a damaged line, so new
+   data needs a new word or a new type of mark. In an index or a summary, a
+   line that is not known makes File write that file again.
 4. The checksum is the CRC-32 of all bytes before it, which includes the space
    before it. It has eight hexadecimal digits, in lower case.
 5. A reader opens a file as bytes, and divides it only at the byte `0a`. A
@@ -73,7 +77,8 @@ on the bus are in [recorder.md](../../concepts/recorder.md).
   56 bytes. Thus a number that was lost, or that a client saw before the flush,
   never goes to a different record.
 - *Position.* `(FILE, OFFSET)`: the file number and the offset in bytes of the
-  start of the line. A caller stores it, and does not interpret it.
+  start of the line. A caller stores it, and does not interpret it. After a
+  write error, a record can be in two files, and each position is correct.
 
 ### 1.4 Marks
 
@@ -184,7 +189,11 @@ clock went back.
   index cannot show where they are.
 - *A correct index.* All these agree: each checksum, `SIZE` with the size of
   the file, `SOURCES` with the number of `source` lines, and `LINES` with the
-  sum of each `COUNT`. If not, File makes it again.
+  sum of each `COUNT`. One more condition applies if `ABSENT` is 0. The
+  numbers from the first to the last, less `LINES`, must then be a multiple of
+  200,000. Only an abrupt stop goes over numbers. This finds an index that
+  omits a record and agrees with itself. If one of these is wrong, File makes
+  the index again.
 
 ### 2.3 Summary
 
@@ -213,18 +222,36 @@ At each start, File does these steps in this order, for each kind:
 1. Take the lock. Examine `.root` and the version of the store.
 2. Read the summary, `changes` and the last file. Make each one that is absent
    or damaged again, but not the last file.
-3. Add to `changes` each change in the last file that it does not have. Older
-   files cannot have one, because `changes` is flushed before a file closes.
+3. Add to `changes` each change in the sequence that it does not have. The
+   summary shows which closed files can have one: `LINES` is more than the
+   lines of their sources and `abrupt` marks.
 4. Complete each `redact` mark (section 5).
 5. Find the largest number: in the last file, the summary, `changes`, and each
    `TARGET` in `changes`.
-6. If the store has no line, start with the number 0.
+6. If the store has no line and no summary, start with the number 0. File
+   writes the summary before the first record, so a summary with no line shows
+   that lines were lost.
 7. If the last line of the sequence is a correct `stop` mark with that number,
-   the stop was normal. Continue with the next number, in the same file.
+   the stop was normal. Continue with the next number, in the same file. If
+   that file has a damaged line, continue in the next file.
 8. If not, the stop was abrupt. The next number is the largest one plus
    200,001. If the last file has a damaged line, start the next file. Write
    `(start NUMBER AT)` to the summary and flush it. Then write the `abrupt`
    mark with that number, and flush it.
+
+*Three conditions from the tests of E2:*
+
+- The first record after a start is flushed at once. If not, a kill after a
+  normal start leaves the `stop` mark as the last line. The next start then
+  uses a number again that a client saw.
+- If the newest files are lost with their names, their file numbers are not
+  used again. Each `start` line after the last closed file adds one to the
+  next file number, and so does the start itself.
+- A category can have no directory, or no `.root` in it, after a power failure
+  in the first start. File makes the absent part before it reads. If the file
+  `_hyperspace_/tracked_paths` of `Storage` is not UTF-8 text, `Storage` cannot
+  add an entry. File renames it to `tracked_paths.damaged`, and `Storage`
+  starts a new one.
 
 A normal stop is `(exit)`, Ctrl-C or `SIGTERM`. It writes all records that
 wait, then the `stop` mark, and flushes. A command with `-b` that writes does
@@ -242,7 +269,9 @@ all the steps of a start and of a stop.
    effect, whatever its number.
 5. A number that is not in the sequence and not in `changes` is an absent
    record, unless an `abrupt` mark goes over it. A damaged line is not a
-   record, and its number is thus absent.
+   record, and its number is thus absent. If the newest file is lost with its
+   name, no other file knows its numbers. The next `abrupt` mark goes over them,
+   and is the only sign.
 6. It never gives data from a line with an incorrect checksum.
 
 ## 5. Redact
@@ -403,5 +432,16 @@ Mac. The parser was that of commit `b4fe2f3`.
 | 36,000 simulated starts after normal stops, kills, cuts and lost files | No number was used again. With the largest number plus one, it occurred in each of 3,000 rounds |
 | 5,000 redacts of a record that is in two files, with a part of a line in the first | No text left. With one line only: text left in 3,213 rounds |
 
-Not tested: a real power failure, an SD card, the index and the summary at
-their full size. T2.7, T3.11 and T3.12 do that.
+Not tested: a real power failure and an SD card. T3.11 and T3.12 do that.
+
+The Implementation of E2, on the development Mac, 2026-12-30. Two closed files
+of 8 MB and an active one, with 170,050 records of 100 sources:
+
+| Operation | Time |
+|---|---|
+| Flush of one record, and of 1,000 records (median) | 4.5 ms, 6.2 ms |
+| The longest flush. It closes a file, and writes its index and the summary | 43 ms |
+| Start, with 0.6 of a file to read | 274 ms |
+| The newest 256 records of a usual source, and of a rare one | 1.1 ms, 9.8 ms |
+| The newest 4,096 records of all sources | 19 ms |
+| All records | 539 ms |
