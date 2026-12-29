@@ -118,6 +118,95 @@ def test_update_and_redact_are_not_in_this_epic(make):
         store.redact("log", [0])
     store.close()
 
+# T2.3: four properties that StoreForward needs
+
+def test_a_payload_of_bytes(make):
+    store = make()
+    payload = bytes(range(256))
+    store.add("log", A, payload)
+    store.add("log", A, "text")
+    store.flush()
+    store.close()
+    record, text = make().list("log")
+    assert (record.payload, record.flag) == (payload, "binary")
+    assert (text.payload, text.flag) == ("text", None)
+
+def test_list_after_a_position(make):
+    store = make()
+    for index in range(10):
+        store.add("log", A if index % 2 else B, str(index))
+    store.flush()
+    position = None
+    seen = []
+    while True:                      # as StoreForward does, 3 at a time
+        records = store.list("log", count=3, after=position or (0, -1))
+        if not records:
+            break
+        seen += payloads(records)
+        position = records[-1].position
+    assert seen == list("0123456789")
+    fourth = store.list("log")[4].position
+    assert payloads(store.list("log", [A], after=fourth)) == ["5", "7", "9"]
+    assert store.list("log", after=position) == []
+    store.add("log", A, "new")
+    store.flush()
+    store.close()
+    store = make()                   # a position is correct after a start
+    assert payloads(store.list("log", after=position)) == ["new"]
+    store.close()
+
+def test_a_position_is_never_used_again(make):
+    seen = {}
+    for start in range(5):
+        store = make()
+        for index in range(20):
+            store.add("log", A, f"{start} {index}")
+            if index % 7 == 0:
+                store.flush()
+        store.flush()
+        for record in store.list("log"):
+            if record.position is not None:
+                assert seen.setdefault(record.position, record) == record
+        store.close()
+    assert len([r for r in seen.values() if r.payload]) == 100
+
+class Disk(record_store_module.Host):
+    """Counts what is written, and what is on the disk"""
+
+    def __init__(self):
+        self.written = b""
+        self.flushed = b""
+
+    def write(self, file, data):
+        super().write(file, data)
+        self.written += data
+
+    def flush(self, file):
+        self.flushed = self.written
+
+def test_flush_before_the_reply(make):
+    disk = Disk()
+    store = make(disk)
+    for index in range(50):
+        store.add("log", A, f"record {index}")
+        assert store.flush() is True
+        assert f"record {index} ".encode() in disk.flushed
+    store.close()
+
+def test_the_flush_of_the_host_is_a_flush_of_the_disk(monkeypatch, tmp_path):
+    """On macOS, fsync() alone leaves the data in the memory of the disk"""
+
+    calls = []
+    monkeypatch.setattr(os, "fsync", lambda file: calls.append("fsync"))
+    real = record_store_module.fcntl
+    monkeypatch.setattr(record_store_module.fcntl, "fcntl",
+        lambda file, command: calls.append(command))
+    with open(tmp_path / "file", "w") as file:
+        record_store_module.Host().flush(file.fileno())
+    assert calls == [getattr(real, "F_FULLFSYNC", "fsync")]
+
+# --------------------------------------------------------------------------- #
+
 def test_storage_and_hyperspace_are_not_changed(make, tmp_path):
     """The store uses only what Storage gives today, and its records are not
     entries of Storage"""

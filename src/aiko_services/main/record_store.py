@@ -29,7 +29,9 @@
 from abc import abstractmethod
 import base64
 from collections import namedtuple
+import errno
 from datetime import datetime, timezone
+import fcntl
 import os
 import re
 import zlib
@@ -225,10 +227,13 @@ class RecordStore(Interface):
         for the kind "history" only.  The record waits for flush()"""
 
     @abstractmethod
-    def list(self, kind, sources=None, count=None):
+    def list(self, kind, sources=None, count=None, after=None):
         """A list of Record, oldest first.  "sources" has exact names, and
         None is all of them.  "count" selects the newest records, and a mark
-        is not counted.  Records that wait for flush() are included"""
+        is not counted.  Records that wait for flush() are included.
+
+        "after" is the position of a record: the list starts with the record
+        after it, and "count" then selects the oldest ones"""
 
     @abstractmethod
     def update(self, kind, changes):
@@ -276,6 +281,19 @@ class Host:
             view = view[os.write(file, view):]
 
     def flush(self, file):
+        """On macOS, fsync() leaves the data in the memory of the disk.  A
+        file system that has no F_FULLFSYNC, such as a network one, gets
+        fsync()"""
+
+        command = getattr(fcntl, "F_FULLFSYNC", None)
+        if command is not None:
+            try:
+                fcntl.fcntl(file, command)
+                return
+            except OSError as error:
+                if error.errno not in (
+                    errno.EINVAL, errno.ENOTSUP, errno.ENOTTY):
+                    raise
         os.fsync(file)
 
 class RecordStoreFileImpl(RecordStore):
@@ -299,8 +317,8 @@ class RecordStoreFileImpl(RecordStore):
             raise ValueError('The value of a "history" record must be text')
         return sequence.add(source, payload, key)
 
-    def list(self, kind, sources=None, count=None):
-        return self._sequence(kind).list(sources, count)
+    def list(self, kind, sources=None, count=None, after=None):
+        return self._sequence(kind).list(sources, count, after)
 
     def update(self, kind, changes):
         raise NotImplementedError("RecordStoreFileImpl.update(): Epic E6")
@@ -384,17 +402,20 @@ class _Sequence:
         os.close(self._file)
         return result
 
-    def list(self, sources, count):
+    def list(self, sources, count, after):
         wanted = None if sources is None else set(sources)
         records = []
         lines = [((0, offset), line) for offset, line in self._scan(0)]
         lines += [(None, read_line(line[:-1])) for _, line in self._pending]
         for position, line in lines:
+            if after is not None and position and position <= tuple(after):
+                continue
             if line and line.values is not None:
                 record = self._record(line, position)
                 if record and (wanted is None or record.source in wanted):
                     records.append(record)
-        return _newest(records, count)
+        return _newest(records, count) if after is None  \
+            else _oldest(records, count)
 
     def _record(self, line, position):
         source = _source_of(line)
@@ -410,6 +431,18 @@ class _Sequence:
 
 def _is_mark(record):
     return record.flag == FLAG_ENDED
+
+def _oldest(records, count):
+    """The oldest "count" records, and the marks before the last of them"""
+
+    if count is None:
+        return records
+    for index, record in enumerate(records):
+        if not _is_mark(record):
+            count -= 1
+            if count == 0:
+                return records[:index + 1]
+    return records
 
 def _newest(records, count):
     """The newest "count" records, and the marks after the oldest of them"""
