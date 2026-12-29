@@ -6,6 +6,14 @@ Every substantive change appends an entry under its date heading
 This journal begins at the constitution's first public release. The
 pre-publication history is maintained privately.
 
+## 2026-12-30
+
+- **Update** — [adr/ADR-031_RecorderStoreAndHistory.md](adr/ADR-031_RecorderStoreAndHistory.md),
+  still a proposal: decision 2 has five functions, `store`, `restore`, `list`, `update` and
+  `redact`, in place of one function `record` with a sub-command. FunctionGate can then allow or
+  deny each one. [s_02_InterfaceComposition.md](s_02_InterfaceComposition.md): the `Recorder`
+  entry agrees. Directed by the project lead.
+
 ## 2026-12-29
 
 - **Creation** — [adr/ADR-031_RecorderStoreAndHistory.md](adr/ADR-031_RecorderStoreAndHistory.md),
