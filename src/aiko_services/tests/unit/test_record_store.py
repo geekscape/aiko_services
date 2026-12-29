@@ -6,8 +6,10 @@
 # from section 4.15, "Damage and abrupt stops", of the Recorder MVP plan.
 # Each store is in a temporary directory.  No MQTT server.
 
+import errno
 import inspect
 import os
+import random
 import re
 
 import pytest
@@ -54,6 +56,31 @@ def make(request, storage, tmp_path, monkeypatch):
 
 def payloads(records):
     return [record.payload for record in records]
+
+def kill(store):
+    """The process ends now.  Records that wait are lost"""
+
+    for sequence in store._sequences.values():
+        if sequence._file is not None:
+            os.close(sequence._file)
+            sequence._file = None
+
+def files(kind="log"):
+    return sorted(int(name) for name in os.listdir(kind) if name.isdigit())
+
+def data_of(name, kind="log"):
+    with open(f"{kind}/{name}", "rb") as file:
+        return file.read()
+
+def lines_of(name, kind="log"):
+    return [record_store_module.read_line(piece)
+            for piece in data_of(name, kind).split(b"\n")[:-1]]
+
+def words(name, kind="log"):
+    return [line and (line.values[0] if line.word == "mark" else line.word)
+            for line in lines_of(name, kind)]
+
+JUMP = record_store_module.NUMBER_JUMP + 1
 
 # --------------------------------------------------------------------------- #
 # T2.2: Interface
@@ -204,6 +231,321 @@ def test_the_flush_of_the_host_is_a_flush_of_the_disk(monkeypatch, tmp_path):
     with open(tmp_path / "file", "w") as file:
         record_store_module.Host().flush(file.fileno())
     assert calls == [getattr(real, "F_FULLFSYNC", "fsync")]
+
+# T2.4: rules 1 to 5 of section 4.15, "Damage and abrupt stops"
+
+class Faulty(FlushIsFast):
+    """"fail" has the functions that give an error, and "cut" the bytes that
+    a write still puts in the file"""
+
+    def __init__(self):
+        self.fail = set()
+        self.cut = None
+        self.error = errno.EIO
+        self.time = 0.0
+        self.calls = []
+
+    def _call(self, name):
+        self.calls.append(name)
+        if name in self.fail:
+            raise OSError(self.error, "test")
+
+    def monotonic(self):
+        self.time += 100.0           # each attempt is after the delay
+        return self.time
+
+    def write(self, file, data):
+        if "write" in self.fail and self.cut:
+            os.write(file, data[:self.cut])
+        self._call("write")
+        super().write(file, data)
+
+    def flush(self, file):
+        self._call("flush")
+
+    def flush_paths(self, pathnames):
+        self._call("flush_paths")
+
+    def replace(self, pathname, pathname_new):
+        self._call("replace")
+        super().replace(pathname, pathname_new)
+
+def test_a_new_store_has_no_abrupt_mark(make):
+    store = make()
+    store.close()
+    store = make()
+    store.add("log", A, "text")
+    store.close()
+    for kind in record_store_module.KINDS:
+        assert b"abrupt" not in data_of(0, kind)
+    assert words(0) == ["stop", "record", "stop"]
+    assert [line.number for line in lines_of(0)] == [0, 1, 2]
+    assert data_of("summary") == b""
+
+def test_a_file_closes_at_its_maximum(make):
+    store = make(file_size=2000)
+    for index in range(100):
+        store.add("log", A, f"text {index} " + "x" * (index % 50))
+        if index % 9 == 0:
+            store.flush()
+    assert store.add("log", A, "x" * 2000) is None    # not stored at all
+    store.close()
+    assert len(files()) > 5
+    numbers = []
+    for name in files():
+        data = data_of(name)
+        assert 0 < len(data) <= 2000 and data.endswith(b"\n")
+        numbers += [line.number for line in lines_of(name)]
+    assert numbers == list(range(101))                # and the stop mark
+    summary = data_of("summary").splitlines()
+    assert len(summary) == len(files()) - 1
+    assert summary[0].startswith(b"(file 0 %d " % len(data_of(0)))
+    store = make(file_size=2000)
+    assert len(store.list("log")) == 100
+    store.close()
+
+def test_the_clock_goes_back(make):
+    class Clock(FlushIsFast):
+        minute = 59
+
+        def now(self):
+            Clock.minute -= 1
+            return f"2026-12-29T03:{Clock.minute:02d}:07.123456+00:00"
+
+    store = make(Clock(), file_size=700)
+    for index in range(20):
+        store.add("log", A, str(index))
+    store.close()
+    store = make(Clock(), file_size=700)
+    store.add("log", A, "20")
+    records = store.list("log")
+    assert payloads(records) == [str(index) for index in range(21)]
+    times = [record.at for record in records]
+    assert times == sorted(times, reverse=True)
+    store.close()
+
+@pytest.mark.parametrize("damage", [
+    b"(record 12 2026", b"\x00" * 40, b"\x00" * 40 + b"\n", b"\n"])
+def test_start_after_damage_uses_the_next_file(make, damage):
+    store = make()
+    for index in range(10):
+        store.add("log", A, str(index))
+    store.flush()
+    kill(store)
+    with open("log/0", "ab") as file:
+        file.write(damage)
+    before = data_of(0)
+    store = make()
+    store.add("log", A, "10")
+    store.close()
+    assert data_of(0) == before                       # rule 2
+    assert words(1) == ["abrupt", "record", "stop"]
+    assert lines_of(1)[0].number == 9 + JUMP
+    assert payloads(make().list("log")) == [str(n) for n in range(11)]
+
+def test_an_abrupt_stop_with_no_damage_uses_the_same_file(make):
+    store = make()
+    store.add("log", A, "0")
+    store.flush()
+    store.add("log", A, "lost")
+    kill(store)
+    store = make()
+    store.add("log", A, "1")
+    store.close()
+    assert files() == [0]
+    assert words(0) == ["record", "abrupt", "record", "stop"]
+    number = lines_of(0)[1].number
+    assert number == JUMP
+    assert data_of("summary").startswith(b"(start %d " % number)
+
+def test_a_kill_just_after_a_normal_start_is_an_abrupt_stop(make):
+    """The number of a record that a client saw is not used again"""
+
+    make().close()
+    store = make()
+    store.add("log", A, "on the disk")
+    store.add("log", A, "seen")
+    seen = store.list("log")[-1]
+    assert (seen.payload, seen.position) == ("seen", None)
+    kill(store)
+    store = make()
+    assert "abrupt" in words(0)
+    assert store.add("log", A, "new") > seen.number
+    store.close()
+
+@pytest.mark.parametrize("name", ["write", "flush"])
+@pytest.mark.parametrize("cut", [0, 1, 60, 200, 100_000])
+def test_after_a_flush_error_the_file_changes(make, name, cut):
+    host = Faulty()
+    store = make(host)
+    for index in range(5):
+        store.add("log", A, str(index))
+    assert store.flush() is True
+    before = len(data_of(0))
+    for index in range(5, 9):
+        store.add("log", A, str(index))
+    host.fail, host.cut = {name}, cut
+    assert store.flush() is False
+    after = data_of(0)
+    assert payloads(store.list("log")) == list("012345678")
+    assert [r.position is None for r in store.list("log")] ==  \
+        [False] * 5 + [True] * 4
+    host.fail = set()
+    assert store.flush() is True
+    assert data_of(0) == after                        # not used again
+    if name == "write":
+        assert len(after) == before + min(cut, len(after) - before)
+    assert [line.number for line in lines_of(1)] == [5, 6, 7, 8]
+    assert payloads(store.list("log")) == list("012345678")
+    store.add("log", A, "9")
+    store.close()
+    assert payloads(make().list("log")) == list("0123456789")
+
+def test_a_full_disk_does_not_make_many_files(make):
+    host = Faulty()
+    store = make(host)
+    store.add("log", A, "0")
+    store.flush()
+    host.fail, host.error = {"write"}, errno.ENOSPC
+    for index in range(1, 100):
+        store.add("log", A, str(index))
+        assert store.flush() is False
+    assert len(files()) <= 2
+    host.fail = set()
+    assert store.flush() is True
+    assert payloads(store.list("log")) == [str(n) for n in range(100)]
+    store.close()
+
+def test_the_attempts_after_an_error_have_a_delay(make):
+    host = Faulty()
+    store = make(host)
+    store.add("log", A, "0")
+    host.monotonic = lambda: host.time
+    host.fail = {"flush"}
+    attempts = 0
+    for second in range(600):
+        host.time = float(second)
+        store.add("log", A, "x")
+        count = len(host.calls)
+        store.flush("log")
+        attempts += len(host.calls) > count
+    assert 8 < attempts < 20                          # and not 600
+    kill(store)
+
+def test_the_records_that_wait_have_a_bound(make):
+    host = Faulty()
+    store = make(host)
+    store.add("log", A, "0")
+    host.fail = {"flush"}
+    store.flush()
+    limit = record_store_module.PENDING_LINES
+    skipped = record_store_module.NUMBERS_SKIPPED
+    numbers = [store.add("log", A, "x") for _ in range(limit + 2 * skipped)]
+    assert numbers.count(None) == 2 * skipped
+    host.fail = set()
+    store.flush()
+    number = store.add("log", A, "after")
+    assert number == limit + skipped + 1              # a reader sees a gap
+    lines = record_store_module.FILE_SIZE // 56
+    assert lines + limit + skipped < record_store_module.NUMBER_JUMP
+    store.close()
+
+def test_a_new_file_is_flushed_before_its_first_record(make, tmp_path):
+    """The file, its link, and the seven directories above it"""
+
+    events = []
+
+    class Order(FlushIsFast):
+        def write(self, file, data):
+            events.append(("write", os.fstat(file).st_ino))
+            super().write(file, data)
+
+        def flush_paths(self, pathnames):
+            events.extend(("flush", os.stat(p).st_ino) for p in pathnames)
+
+    store = make(Order(), file_size=1000)
+    for index in range(30):
+        store.add("log", A, str(index))
+        store.flush()
+    for name in files():
+        path = os.path.realpath(f"log/{name}")
+        needed = [path, os.path.realpath("log"), str(tmp_path)]
+        while os.path.dirname(path) != os.path.realpath(tmp_path):
+            path = os.path.dirname(path)
+            needed.append(path)
+        assert len(needed) == 9                       # with the store itself
+        first = events.index(("write", os.stat(f"log/{name}").st_ino))
+        for path in needed:
+            assert ("flush", os.stat(path).st_ino) in events[:first]
+    store.close()
+
+def test_a_change_of_the_current_directory_is_a_fault(make, tmp_path):
+    store = make(Faulty(), file_size=500)
+    store.add("log", A, "0")
+    store.flush()
+    (tmp_path / "other").mkdir()
+    os.chdir(tmp_path / "other")
+    for index in range(1, 10):
+        store.add("log", A, str(index))
+    assert store.flush() is False
+    assert os.listdir(".") == []
+    os.chdir(tmp_path)
+    assert store.flush() is True
+    assert payloads(store.list("log")) == list("0123456789")
+    store.close()
+
+def remove(name, kind="log", link=True):
+    path = os.path.realpath(f"{kind}/{name}")
+    if os.path.exists(path):
+        os.remove(path)
+    if link and os.path.lexists(f"{kind}/{name}"):
+        os.remove(f"{kind}/{name}")
+
+def test_no_number_is_used_again(make, tmp_path):
+    """Random normal stops, kills, writes that are cut, flushed bytes that
+    are lost, and a lost newest file.  "numbers" and "positions" have each
+    one that a client can know.  A position is (FILE, OFFSET), so it is safe
+    only while the disk keeps what it flushed.  A number is always safe"""
+
+    source = random.Random(24)
+    done = dict.fromkeys(("stop", "kill", "cut", "truncated", "lost"), 0)
+    for round in range(50):
+        directory = tmp_path / str(round)
+        directory.mkdir()
+        os.chdir(directory)
+        numbers = {}
+        positions = {}
+        for start in range(12):
+            store = make(file_size=source.choice([600, 3000]))
+            for index in range(source.randint(0, 25)):
+                store.add("log", A, f"{start} {index}")
+                if source.random() < 0.2:
+                    store.flush()
+            for record in store.list("log"):
+                key = (record.at, record.payload)
+                assert numbers.setdefault(record.number, key) == key
+                if record.position:
+                    assert positions.setdefault(record.position, key) == key
+            action = source.choice(list(done))
+            done[action] += 1
+            if action == "stop":
+                store.close()
+                continue
+            waits = b"".join(
+                data for _, data in store._sequences["log"]._pending)
+            kill(store)
+            newest = files()[-1]
+            if action == "cut":
+                with open(f"log/{newest}", "ab") as file:
+                    file.write(waits[:source.randint(0, len(waits))])
+            elif action == "truncated":
+                size = os.path.getsize(f"log/{newest}")
+                os.truncate(
+                    f"log/{newest}", source.randint(min(1, size), size))
+                positions = {}
+            elif action == "lost":
+                remove(newest, link=source.random() < 0.5)
+    assert min(done.values()) > 50
 
 # --------------------------------------------------------------------------- #
 
