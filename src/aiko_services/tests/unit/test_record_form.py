@@ -133,6 +133,9 @@ def close(text):
     f"(binary 7 {AT} {SOURCE} 3:a*b", f"(update 7 {AT} x 1:a",
     f"(mark 7 {AT} redact x ()", f"(mark 7 {AT} redact 3 (4)",
     f"(mark 7 {AT} ended", f"(mark 7 {AT} stop now", "(record 7 (",
+    f"(mark 7 {AT} abrupt", f"(mark 7 {AT} abrupt 7",
+    f"(mark 7 {AT} abrupt -1", f"(mark 7 {AT} abrupt 06",
+    f"(mark 7 {AT} abrupt None", f"(mark 7 {AT} abrupt (6)",
     "(" * 5000])
 def test_a_correct_checksum_with_wrong_values_is_damaged(text):
     assert read_line(close(text)) is None

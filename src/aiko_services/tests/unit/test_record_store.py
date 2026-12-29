@@ -735,8 +735,13 @@ def simple_list(sources, count):
     form, as simple as possible.  The summary gives only the numbers of the
     abrupt starts, because the file with a mark can be lost"""
 
-    starts = [int(line.split()[1]) for line in
-        data_of("summary").splitlines() if line.startswith(b"(start ")]
+    starts = []                      # (the number before it, its number)
+    for line in data_of("summary").splitlines():
+        if line.startswith(b"(start "):
+            _, number, _, previous, _ = line.split()
+            starts.append((-1 if previous == b"none" else int(previous),
+                int(number)))
+    starts.sort()
     lines = {}
     for name in files():
         offset = 0
@@ -749,10 +754,10 @@ def simple_list(sources, count):
     result = []
     expected = 0
     for number, (line, position) in sorted(lines.items()):
-        abrupt = line.values == ["abrupt"]
-        for start in sorted(starts) + [number + JUMP - 1]:
-            if expected <= start <= number + JUMP - 1:
-                last = min(start - JUMP, number - 1)
+        abrupt = line.word == "mark" and line.values[0] == "abrupt"
+        for previous, start in [*starts, (number - 1, number)]:
+            if expected <= start <= number:
+                last = min(previous, number - 1)
                 if last >= expected:
                     result.append((expected, line.at, "*",
                         last - expected + 1, "absent", None))
@@ -838,6 +843,38 @@ def test_an_abrupt_stop_has_a_mark(make):
     assert report["absent"] == 0
     store.close()
 
+@pytest.mark.parametrize("sources", [None, [A]])
+def test_a_store_with_a_different_jump_is_read(make, monkeypatch, sources):
+    """A mark has the number before the jump.  So a later version can change
+    the jump, and still read a store that an earlier one wrote"""
+
+    expected = []
+    for start, jump in enumerate((500, 200_000, 7_000, 1_000_000)):
+        with monkeypatch.context() as patch:
+            patch.setattr(record_store_module, "NUMBER_JUMP", jump)
+            store = make(file_size=SIZE)
+        for index in range(25):
+            store.add("log", A, f"{start} {index}")
+            expected.append(f"{start} {index}")
+        store.flush()
+        kill(store)
+    remove("summary")                                 # it is made again
+    remove(f"{files()[2]}.index")
+    for read_only in (True, False):
+        store = make(file_size=SIZE, read_only=read_only)
+        records = store.list("log", sources)
+        assert payloads(records) == expected
+        assert marks(records) == []
+        report = store.check()["log"]
+        assert (report["absent"], report["damaged"]) == (0, 0)
+        store.close()
+    assert store.check()["log"]["problems"] == []
+    lost = lines_of(1)[2].number                      # an absent one is seen
+    damage(1, lost)
+    store = make(file_size=SIZE)
+    assert marks(store.list("log", sources)) == [(lost, 1)]
+    store.close()
+
 def change(number, target=3, mark=None):
     at = "2026-12-29T03:15:08.123456+00:00"
     if mark:
@@ -914,6 +951,9 @@ def test_the_only_file_becomes_empty(make):
     store = make()
     assert store.add("history", A, "new", "key") > 200_000
     store.flush()
+    assert lines_of(0, "history")[0].values == ["abrupt", -1]
+    assert b" abrupt none " in data_of(0, "history")
+    assert marks(store.list("history")) == []
     assert store.check()["history"]["abrupt"]
     store.close()
 

@@ -65,7 +65,7 @@ on the bus are in [recorder.md](../../concepts/recorder.md).
 | `(record NUMBER AT SOURCE DATA CHECKSUM)` | A `log` record that is text | `log/N` |
 | `(binary NUMBER AT SOURCE DATA CHECKSUM)` | A payload that is bytes. `DATA` is base64 | `log/N` |
 | `(history NUMBER AT SOURCE KEY DATA CHECKSUM)` | A `history` record | `history/N` |
-| `(update NUMBER AT TARGET DATA CHECKSUM)` | A new value for the record `TARGET` | `KIND/N`, `KIND/changes` |
+| `(update NUMBER AT TARGET DATA CHECKSUM)` | A new value for the record `TARGET`. `DATA` is always text, also if `TARGET` is a `binary` line | `KIND/N`, `KIND/changes` |
 | `(mark NUMBER AT TYPE ... CHECKSUM)` | An event, section 1.4 | `KIND/N`, `KIND/changes` |
 | `(redact NUMBER AT SOURCE DATA CHECKSUM)` | A `record` or `binary` line that was written over | `log/N` |
 | `(redact  NUMBER AT SOURCE KEY DATA CHECKSUM)` | A `history` line that was written over. It has two spaces after the word | `history/N` |
@@ -88,13 +88,15 @@ on the bus are in [recorder.md](../../concepts/recorder.md).
 |---|---|
 | `(mark NUMBER AT ended SOURCE CHECKSUM)` | The process of `SOURCE` ended. Records that follow are from a different process |
 | `(mark NUMBER AT stop CHECKSUM)` | The Recorder stopped normally |
-| `(mark NUMBER AT abrupt CHECKSUM)` | At this start, `stop` was not the last line. The last records before it can be lost |
+| `(mark NUMBER AT abrupt PREVIOUS CHECKSUM)` | At this start, `stop` was not the last line. The last records before it can be lost. `PREVIOUS` is the largest number before this start, or `none` |
 | `(mark NUMBER AT redact TARGET (PLACE ...) CHECKSUM)` | `TARGET` is redacted. Each `PLACE` is `(FILE OFFSET SIZE)` |
 
 In a `PLACE`, `FILE` is a file number or `changes`. `SIZE` is in bytes, and
 includes the new line character. `stop` and `abrupt` are in each sequence.
 Absent records have no mark in a file: a reader finds them from the numbers.
-The numbers that an `abrupt` mark goes over are not absent records.
+The numbers between `PREVIOUS` and `NUMBER` of an `abrupt` mark are not absent
+records. A reader uses these two numbers, and not 200,000. A later version can
+thus change the jump and the maximum size of a file.
 
 ### 1.5 Examples
 
@@ -109,7 +111,7 @@ The numbers that an `abrupt` mark goes over are not absent records.
 (mark 24 2026-12-29T03:15:08.123456+00:00 stop a73a5dd7)
 (mark 26 2026-12-29T03:20:41.000000+00:00 redact 17 ((1 4096 146) (1 4931 68) (changes 0 68)) ee928700)
 (record 27 2026-12-29T03:15:07.123456+00:00 aiko/robbie/1201/0/log 14:C:\\new\\table 775e6b3a)
-(mark 200027 2026-12-29T03:20:41.000000+00:00 abrupt a64f085b)
+(mark 200028 2026-12-29T03:20:41.000000+00:00 abrupt 27 fd72fb2f)
 (history 3 2026-12-29T03:15:07.123456+00:00 registrar aiko/robbie/1201/1@2026-12-29T01:00:00.000000+00:00 167:(add aiko/robbie/1201/1 camera github.com/geekscape/aiko_services/protocol/actor:0 mqtt pi (ec=true) 2026-12-29T01:00:00.000000+00:00 2026-12-29T03:15:07.100000+00:00) 3d218f43)
 ```
 
@@ -191,25 +193,24 @@ clock went back.
   index cannot show where they are.
 - *A correct index.* All these agree: each checksum, `SIZE` with the size of
   the file, `SOURCES` with the number of `source` lines, and `LINES` with the
-  sum of each `COUNT`. One more condition applies if `ABSENT` is 0. The
-  numbers from the first to the last, less `LINES`, must then be a multiple of
-  200,000. Only an abrupt stop goes over numbers. This finds an index that
-  omits a record and agrees with itself. If one of these is wrong, File makes
-  the index again.
+  sum of each `COUNT`. One more condition applies if `ABSENT` is 0. Each
+  number from the first to the last then has a line, or an `abrupt` mark in
+  the file goes over it. This finds an index that omits a record and agrees
+  with itself. If one of these is wrong, File makes the index again.
 
 ### 2.3 Summary
 
 One line for each closed file, in the order of the file numbers. One line for
-each start after an abrupt stop, with the number of its `abrupt` mark:
+each start after an abrupt stop, with the numbers of its `abrupt` mark:
 
 ```
 (file FILE SIZE LINES FIRST_NUMBER LAST_NUMBER FIRST_AT LAST_AT ((SOURCE COUNT FIRST_AT LAST_AT) ...) CHECKSUM)
-(start NUMBER AT CHECKSUM)
+(start NUMBER AT PREVIOUS CHECKSUM)
 ```
 
 ```
 (file 0 8388520 56298 0 56297 2026-12-29T03:15:07.123456+00:00 2026-12-29T03:20:41.000000+00:00 ((aiko/robbie/1201/0/log 56290 2026-12-29T03:15:07.123456+00:00 2026-12-29T03:20:41.000000+00:00) (aiko/x/7/0/log 5 2026-12-29T03:15:07.123456+00:00 2026-12-29T03:20:41.000000+00:00)) 19cfc399)
-(start 200027 2026-12-29T03:20:41.000000+00:00 25eb0881)
+(start 200028 2026-12-29T03:20:41.000000+00:00 27 cd08afc0)
 ```
 
 `FIRST_NUMBER` and `LAST_NUMBER` show which file has a record, for `update` and
@@ -238,7 +239,7 @@ At each start, File does these steps in this order, for each kind:
    that file has a damaged line, continue in the next file.
 8. If not, the stop was abrupt. The next number is the largest one plus
    200,001. If the last file has a damaged line, start the next file. Write
-   `(start NUMBER AT)` to the summary and flush it. Then write the `abrupt`
+   `(start NUMBER AT PREVIOUS)` to the summary and flush it. Then write the `abrupt`
    mark with that number, and flush it.
 
 *Three conditions from the tests of E2:*
@@ -284,12 +285,14 @@ all the steps of a start and of a stop.
    its `NUMBER`, and each `update` of it, in the sequence and in `changes`. A
    record can be in two files after a write error, and one of them can be a
    part of a line.
-2. Add one `redact` mark to the sequence and to `changes`. Flush both.
+2. Add one `redact` mark for each record to the sequence and to `changes`.
+   Flush both.
 3. Write over each place. Flush.
 4. Reply.
 
-A request with many numbers does each step one time for all of them, and not
-one time for each number. If a write or a flush fails, the state is `fault` and
+A mark has one `TARGET`. A request with many numbers thus adds many marks. It
+does each step for all of them together, with one flush for each step, and not
+one flush for each number. If a write or a flush fails, the state is `fault` and
 the reply is `(item_count 0)`. File does step 3 again after the fault ends, or
 at the next start.
 

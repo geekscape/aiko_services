@@ -53,7 +53,8 @@ KINDS = ("log", "history")
 
 FILE_SIZE = 8_388_608                # bytes: a file closes before it has more
 
-# After an abrupt stop, the numbers continue this much higher.  It is more
+# After an abrupt stop, the numbers continue this much higher.  A reader does
+# not use it, because the mark has the number before the jump.  It is more
 # than the lines of one file (149,797, because the smallest line has 56
 # bytes), plus the records that wait, plus the numbers with no record.  Thus
 # a number that was lost, or that a client saw, is never used again
@@ -98,7 +99,7 @@ _VALUES = {                          # number of values after AT
     "record": (2, ), "binary": (2, ), "history": (3, ), "redact": (2, 3),
     "update": (2, )
 }
-_MARK_VALUES = {"ended": 1, "stop": 0, "abrupt": 0, "redact": 2}
+_MARK_VALUES = {"ended": 1, "stop": 0, "abrupt": 1, "redact": 2}
 
 def _close_line(text):
     data = f"{text} ".encode()
@@ -134,10 +135,13 @@ def update_line(number, at, target, value):
 
 def mark_line(number, at, mark, *values):
     """The mark "ended" has a source, and "redact" has a target and a list
-    of (FILE, OFFSET, SIZE).  "stop" and "abrupt" have no value"""
+    of (FILE, OFFSET, SIZE).  "abrupt" has the largest number before it, or
+    -1 if there is none.  "stop" has no value"""
 
     if mark == "ended":
         values = [generate_symbol(values[0])]
+    elif mark == "abrupt":
+        values = [_previous_write(values[0])]
     elif mark == "redact":
         target, places = values
         places = " ".join(f"({' '.join(map(str, place))})" for place in places)
@@ -190,6 +194,8 @@ def _read_values(word, number, at, values):
         if mark == "redact" and correct:
             correct = _is_number(values[1]) and _are_places(values[2])
             values = [mark, int(values[1]), values[2]] if correct else values
+        elif mark == "abrupt" and correct:
+            values = [mark, _previous_read(values[1], number)]
         elif mark == "ended" and correct:
             correct = isinstance(values[1], str) and values[1] != ""
     else:
@@ -209,6 +215,18 @@ def _read_values(word, number, at, values):
     if not correct or number is None or at is None:
         return None
     return Line(word, number, at, values)
+
+def _previous_write(previous):
+    return "none" if previous < 0 else str(previous)
+
+def _previous_read(value, number):
+    """The largest number before an abrupt start, or -1 for "none".  The
+    numbers between it and the number of the start were never records"""
+
+    previous = -1 if value == "none" else int(value)
+    if value != _previous_write(previous) or previous >= number:
+        raise ValueError(f"Incorrect previous number: {value}")
+    return previous
 
 def _is_number(value):
     return isinstance(value, str) and _RE_NUMBER.fullmatch(value) is not None
@@ -285,7 +303,7 @@ class RecordStore(Interface):
     @abstractmethod
     def update(self, kind, changes):
         """Give stored records a new value.  "changes" has a list of
-        (NUMBER, VALUE)"""
+        (NUMBER, VALUE).  VALUE is text, also for a record of bytes"""
 
     @abstractmethod
     def redact(self, kind, numbers):
@@ -483,7 +501,7 @@ class _Contents:
         self.damaged = 0
         self.absent = 0              # numbers with no line, inside the file
         self.repeated = 0
-        self.starts = {}             # NUMBER: AT of each abrupt mark
+        self.starts = {}             # NUMBER: (AT, PREVIOUS) of each abrupt
         self.is_stop = False         # the last line is a "stop" mark
 
     def add(self, line, size):
@@ -497,11 +515,12 @@ class _Contents:
             return
         self.lines += 1
         is_mark = line.word == "mark" and line.values is not None
-        is_abrupt = is_mark and line.values[0] == "abrupt"
-        if is_abrupt:
-            self.starts[line.number] = line.at
+        previous = None
+        if is_mark and line.values[0] == "abrupt":
+            previous = line.values[1]
+            self.starts[line.number] = (line.at, previous)
         if line.number is not None:
-            self._add_number(line.number, is_abrupt)
+            self._add_number(line.number, previous)
         if line.at is not None:
             self.first_at = min(self.first_at or line.at, line.at)
             self.last_at = max(self.last_at or line.at, line.at)
@@ -514,22 +533,31 @@ class _Contents:
             entry[1] = min(entry[1], line.at)
             entry[2] = max(entry[2], line.at)
 
-    def _add_number(self, number, is_abrupt):
+    def _add_number(self, number, previous):
         if self.first is None:
             self.first = self.last = number
         elif number <= self.last:
             self.repeated += 1
         else:
-            absent = number - self.last - 1
-            if is_abrupt:                      # the mark goes over these
-                absent = max(0, absent - NUMBER_JUMP)
-            self.absent += absent
+            if previous is None:
+                previous = number - 1
+            self.absent += max(0, previous - self.last)
             self.last = number
 
     def is_complete(self):
         """Each number from the first to the last has a line"""
 
         return self.last - self.first + 1 == self.lines
+
+    def omits_no_line(self):
+        """With no absent record, each number has a line, or an abrupt start
+        goes over it.  An index that omits a record can agree with itself,
+        but not with this"""
+
+        jumps = sum(number - max(previous + 1, self.first)
+                    for number, (_, previous) in self.starts.items())
+        return self.absent > 0 or  \
+            self.last - self.first + 1 == self.lines + jumps
 
     def summary(self):
         """The same, with no offsets"""
@@ -599,8 +627,6 @@ def _read_index(pieces):
         [*counts, count] ==  \
             [len(offsets) for offsets in contents.offsets.values()] and  \
         sum(counts) + count == lines
-    if absent == 0:                  # each number has a line, or a jump
-        is_correct &= (last - first + 1 - lines) % NUMBER_JUMP == 0
     return contents if is_correct else None
 
 # Record form, section 2.3, "Summary"
@@ -623,7 +649,8 @@ def _file_line(contents):
         f"{contents.first_at} {contents.last_at} ({sources})")
 
 def _read_summary_line(line):
-    """_Contents, or (NUMBER, AT) of a start, or None if it is damaged"""
+    """_Contents, or (NUMBER, (AT, PREVIOUS)) of a start, or None if the line
+    is damaged"""
 
     text = _read_text(line)
     if text is None:
@@ -633,8 +660,11 @@ def _read_summary_line(line):
         if not match:
             word, values = parse(f"{text})", dictionaries_flag=False)
             correct = word == "start" and _is_number(values[0]) and  \
-                _RE_AT.fullmatch(values[1])
-            return (int(values[0]), values[1]) if correct else None
+                _RE_AT.fullmatch(values[1]) and len(values) == 3
+            if not correct:
+                return None
+            number = int(values[0])
+            return number, (values[1], _previous_read(values[2], number))
         sources = _RE_FILE_SOURCE.findall(match[8])
         if " ".join(map("(%s %s %s %s)".__mod__, sources)) != match[8]:
             _, sources = parse(f"(x {match[8]})", dictionaries_flag=False)
@@ -674,7 +704,7 @@ class _Sequence:
         self._files = []             # the files that exist, oldest first
         self._highest = -1           # a new file gets the next number
         self._closed = {}            # file: _Contents, as in the summary
-        self._starts = {}            # NUMBER: AT of each abrupt start
+        self._starts = {}            # NUMBER: (AT, PREVIOUS) of each abrupt
         self._starts_sorted = []
         self._summary_ok = False     # the summary on the disk is complete
         self._summary_id = None      # what _load() read, for "read_only"
@@ -766,11 +796,12 @@ class _Sequence:
         else:
             self._leave_active()
             self._skip_lost_files(in_use)
+        previous = self._next_number - 1
         self._next_number += NUMBER_JUMP
         at = self._host.now()
-        self._starts[self._next_number] = at
+        self._starts[self._next_number] = (at, previous)
         self._summary_ok = False
-        self._append(mark_line(self._next_number, at, "abrupt"))
+        self._append(mark_line(self._next_number, at, "abrupt", previous))
 
     def close(self):
         if self._pending or self._active is None or  \
@@ -958,9 +989,10 @@ class _Sequence:
             if line.at is not None:
                 contents.first_at = min(contents.first_at or line.at, line.at)
                 contents.last_at = max(contents.last_at or line.at, line.at)
-            if line.word == "mark" and line.values == ["abrupt"]:
-                contents.starts[line.number] = line.at
-        return contents
+            if line.word == "mark" and line.values and  \
+                line.values[0] == "abrupt":
+                contents.starts[line.number] = (line.at, line.values[1])
+        return contents if contents.omits_no_line() else None
 
     def _save_index(self, contents):
         """An index makes a read faster, and nothing else.  After an error,
@@ -1191,14 +1223,15 @@ class _Sequence:
         if self._summary_ok:
             return
         lines = []
-        starts = sorted(self._starts.items(), reverse=True)
+        starts = [(number, _close_line(
+                      f"(start {number} {at} {_previous_write(previous)}"))
+                  for number, (at, previous) in self._starts.items()]
+        starts.sort(reverse=True)
         for file, contents in sorted(self._closed.items()):
             while starts and starts[-1][0] <= contents.last:
-                number, at = starts.pop()
-                lines.append(_close_line(f"(start {number} {at}"))
+                lines.append(starts.pop()[1])
             lines.append(_file_line(contents))
-        lines += [_close_line(f"(start {number} {at}")
-                  for number, at in reversed(starts)]
+        lines += [start for _, start in reversed(starts)]
         self._replace("summary", b"".join(lines))
         self._summary_ok = True
 
@@ -1381,7 +1414,8 @@ class _Sequence:
             self._load()
         report = {name: 0 for name in ("files", "size", "lines", "damaged",
             "absent", "repeated", "unknown", "pending", "not_stored")}
-        report.update(sources={}, abrupt=sorted(self._starts.items()),
+        report.update(sources={}, abrupt=[
+            (number, at) for number, (at, _) in sorted(self._starts.items())],
             clock=[], problems=[], error=None, state="storing")
         report.update(files=len(self._files), pending=len(self._pending),
             not_stored=self._not_stored)
@@ -1570,17 +1604,17 @@ class _View:
 
     def gaps(self, starts, changes):
         """(FIRST, LAST, at) for the numbers that have no line.  "at" is for
-        the line after them, as in cover().  An abrupt start goes over
-        NUMBER_JUMP numbers, which were never records.  A number in "changes"
-        is not a record"""
+        the line after them, as in cover().  The numbers between an abrupt
+        start and the number before it were never records.  A number in
+        "changes" is not a record"""
 
         result = []
         expected = self.low
         for first, last, at in sorted(self._ranges, key=lambda r: r[:2]):
             if expected is not None and first > expected:
                 gaps = [(expected, first - 1)]
-                for number in starts:
-                    gaps = _without(gaps, number - NUMBER_JUMP, number - 1)
+                for number, (_, previous) in starts.items():
+                    gaps = _without(gaps, previous + 1, number - 1)
                 for number in changes:
                     gaps = _without(gaps, number, number)
                 result += [(*gap, at) for gap in gaps]
