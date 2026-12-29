@@ -12,7 +12,7 @@ source:
 related: [design_overview, process, registrar, service, actor, share,
   proxy, message, transport, pipeline, lifecycle]
 version: "0.6"
-last_updated: 2026-08-01
+last_updated: 2026-12-29
 ---
 
 # Discovery
@@ -113,10 +113,12 @@ def do_discovery(service_interface, service_filter,
     discovery_add_handler=None, discovery_remove_handler=None)
 
 def do_command(service_interface, service_filter,
-    command_handler, terminate=False)
+    command_handler, terminate=False,
+    timeout=None, timeout_handler=None)
 
 def do_request(service_interface, service_filter,
-    request_handler, response_handler, response_topic, terminate=False)
+    request_handler, response_handler, response_topic, terminate=False,
+    timeout=None, timeout_handler=None)
 ```
 
 - `do_discovery()` wraps a `ServiceDiscovery`: on each `"add"` it builds a
@@ -133,6 +135,22 @@ def do_request(service_interface, service_filter,
   method that publishes the item-count grammar back to that topic. When
   all items arrive, `response_handler(response)` is called with a list of
   the response payloads.
+
+**Timeouts.** A message can be lost, and a Service can stop at any time (P1).
+Thus each `do_command()` and `do_request()` needs a timeout. `do_discovery()`
+has none, because it operates continuously.
+
+| `timeout` | Result |
+|---|---|
+| A number of seconds | The limit for the complete call, which includes the discovery. For `do_request()`, it also includes the last response |
+| `None`, the default | The value of `AIKO_DISCOVERY_TIMEOUT`. If that is not set, the call waits with no limit |
+| `0` | No limit |
+
+When the time ends, `timeout_handler()` is called. If there is none, a
+diagnostic is printed. With `terminate=True`, the process then ends with an
+error status. A client does not know if its request arrived. It sends the
+request again only if a repeated request is safe. It uses a new response topic,
+so that a late reply to the first request does not mix with the second one.
 
 **Remote proxies.** `get_service_proxy(service_topic, protocol_class)`
 reflects over the *public* methods of `protocol_class` (non-underscore
@@ -267,8 +285,13 @@ Key design points:
 
 From the source `To Do` list — highlights:
 
-- **Timeouts are not implemented**: `do_command()` / `do_request()` wait
-  forever for discovery, and `do_request()` waits forever for a response
+- **The default timeout is no limit**: `do_command()` / `do_request()` wait
+  forever, unless the caller gives `timeout` or `AIKO_DISCOVERY_TIMEOUT` is
+  set
+- `do_request()` discards the responses that arrived before a timeout, and
+  does not remove its message handler
+- If `(item_count N)` is lost, `do_request()` reports the first response as a
+  complete and empty reply. The timeout does not find this
 - `do_request()` used before the Registrar connection is up may need to
   wait on `ConnectionState.REGISTRAR` (marked "Fix" in the source)
 - Promote `DiscoveryResponse` into the public API. Handle multiple

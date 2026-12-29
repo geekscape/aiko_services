@@ -12,7 +12,7 @@ source:
 related: [design_overview, process, service, discovery, share, connection,
   state, event, message, transport, dashboard, lifecycle]
 version: "0.6"
-last_updated: 2026-11-02
+last_updated: 2026-12-29
 ---
 
 # Registrar
@@ -295,6 +295,112 @@ Key design points:
 | `Registrar` (Interface) | Declare the Registrar Service type (no Python methods yet — the contract is the wire protocol) | `Service` (parent Interface) |
 | `RegistrarImpl` | Maintain the `Services` directory and removal history; handle `add` / `remove` / `share` / `history`; re-broadcast changes on `topic_out`; watch `+/+/+/state` for deaths; run the primary election | `Services` / `ServiceTopicPath` ([Service](service.md)); `ECProducer` ([Share](share.md)); `StateMachineOld` ([State](state.md)); `event` timers ([Event](event.md)); `aiko.message` ([Message](message.md)) |
 | `StateMachineModel` | Define states / transitions; probe a found primary and publish `(primary absent)` when it does not reply; on promotion publish the retained announcement and install the `(primary absent)` LWT | `StateMachineOld`, `ECProducer`, `aiko.message`, `event` timers |
+
+## Specification: `registrar:3` (approved, not in the source yet)
+
+This section is the contract for the next version of the Registrar. The
+sections above describe the source of today, `registrar:2`. The design and its
+reasons are in section 4.3, "Registrar history", of the
+[plan](../design/recorder/recorder_mvp_plan.md). A change to this contract
+needs the project lead's approval.
+
+**Summary.** The Registrar stores each removed Service in the
+[Recorder](recorder.md), and gets its earlier history from the Recorder when it
+becomes the primary. The times in the history are UTC. One Registrar is the
+primary, also after two of them promote themselves.
+
+### Requirements
+
+| # | Requirement | Epic |
+|---|---|---|
+| R1 | After the Registrar is killed and started again, `aiko_registrar list --history` shows the Services that stopped before | E5 |
+| R2 | A removal is in the store within `removal_time`, if a Recorder operates | E5 |
+| R3 | A removal that is not stored is sent again: with the next removal, when a Recorder is discovered, and at least each 60 s while a Recorder is known | E5 |
+| R4 | With no Recorder, the Registrar operates as `registrar:2` does. It never waits for a Recorder before it answers | E5 |
+| R5 | The history has no duplicates, in the Registrar and in each `ServicesCache` | E5 |
+| R6 | When more than one Registrar is the primary, all but the last one announced become secondaries | E4 |
+| R7 | Only the current primary stores and restores history | E5 |
+| R8 | Each `ServicesCache` follows the last primary announced, with or without `(primary absent)` | E4 |
+| R9 | A lost history message does not hide the running Services from a client | E5 |
+
+### Messages
+
+| Message | Change from `registrar:2` |
+|---|---|
+| `(add ...)`, `(remove ...)`, `(share ...)` | None |
+| `(history TOPIC_RESPONSE COUNT)` | None |
+| Reply to `history`: `(add TOPIC_PATH NAME PROTOCOL TRANSPORT OWNER (TAG ...) TIME_ADD TIME_REMOVE)` | The two times are UTC, and not monotonic numbers. Each message comes from `generate()` |
+| `(sync history)` on `/out` | New. The history changed after a restore. A client that uses history asks for it again. `registrar:2` clients ignore it |
+| `(primary found TOPIC_PATH VERSION TIME_STARTED)` | `VERSION` is 3 |
+
+```
+(add aiko/robbie/1201/1 camera github.com/geekscape/aiko_services/protocol/actor:0 mqtt pi (ec=true) 2026-12-29T01:00:00.000000+00:00 2026-12-29T03:15:07.100000+00:00)
+```
+
+- *`TIME_ADD`* is when this Registrar first knew the Service. After a Registrar
+  starts again, that is later than the start of the Service.
+- *`TIME_REMOVE`* is when the Registrar removed the Service.
+- *Syntax and meaning.* The number of fields is the same. The meaning of two
+  fields changes, so the version increases. A new `ServicesCache` reads
+  `registrar:2` too, and shows its times as not known.
+
+### Records in the Recorder
+
+The Registrar uses `record store` and `record restore` with the kind `history`
+and the source `registrar` (see the [Recorder](recorder.md) specification).
+
+| Value | Form |
+|---|---|
+| `KEY` | `TOPIC_PATH@TIME_ADD`. No code reads the parts of a key |
+| `VALUE` | The complete `(add ...)` message of the `history` reply, as one text |
+
+```
+(record store aiko/robbie/1100/1/store/7 history registrar ((aiko/robbie/1201/1@2026-12-29T01:00:00.000000+00:00 167:(add aiko/robbie/1201/1 camera github.com/geekscape/aiko_services/protocol/actor:0 mqtt pi (ec=true) 2026-12-29T01:00:00.000000+00:00 2026-12-29T03:15:07.100000+00:00))))
+(record restore aiko/robbie/1100/1/restore/8 history (registrar) 256 *)
+```
+
+- *Merge.* The union by `KEY`. A stored record never changes, so repeated, late
+  and out-of-order replies have no effect.
+- *Stored.* A record is stored when `COUNT` in the reply is the number that was
+  sent. If not, all the records of that request wait.
+- *A record that does not parse,* is redacted, or has a different number of
+  fields is ignored, and counted in the log.
+- *Timeout.* Each request has one. For `store` it is a half of `removal_time`,
+  and for `restore` it is 5 s. A reply that is not complete is the same as no
+  reply. After two `restore` requests with no complete reply, the Registrar
+  logs a warning, and asks again each 60 s while a Recorder is known.
+  `history.state` stays `restoring`.
+- *Bound.* 4,096 records in memory, the newest by `TIME_REMOVE`.
+
+### Election
+
+One transition is new, `primary` to `secondary`:
+
+1. A primary that hears a different Registrar announced starts a timer of 1 s.
+2. When the timer ends, it reads the last announcement. If that names a
+   different Registrar, this one becomes a secondary.
+3. It cancels its requests to the Recorder, and keeps its history in memory. It
+   clears its directory of Services, and records no removal while it is a
+   secondary. If not, one Service can be in the history two times.
+4. It replaces its `(primary absent)` will with the usual will of a process.
+   If not, its later stop removes the correct primary. To change the will, it
+   connects to the MQTT server again.
+
+All Registrars get the announcements in the same order from one MQTT server.
+They thus agree on the last one, and no clock is necessary (P4).
+
+### Command line
+
+| Option | Use |
+|---|---|
+| `aiko_registrar run --removal_time SECONDS` | 1 to 300, 5 by default |
+| `aiko_registrar run --restore_count COUNT` | 1 to 65,536 or `*`, 256 by default |
+| `aiko_registrar run --restore_duration SECONDS` | 1 or more, or `*`, which is the default |
+| `aiko_registrar list --history` | Shows both times, in local time |
+| `aiko_registrar list --history --utc` | Shows both times as they are stored |
+
+The three `run` options are also shared variables. Section 6.2, "Registrar", of
+the [record form](../design/recorder/record_form.md) has each variable.
 
 ## Current limitations and roadmap
 

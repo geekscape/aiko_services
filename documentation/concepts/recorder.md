@@ -11,7 +11,7 @@ source:
   - src/aiko_services/main/recorder.py
 related: [design_overview, service, share, registrar, dashboard, message]
 version: "0.6"
-last_updated: 2026-10-23
+last_updated: 2026-12-29
 ---
 
 # Recorder
@@ -229,6 +229,180 @@ Key design points:
 |-------|------------------|---------------|
 | `Recorder` (Interface) | Declare `record_start` and `record_stop` | `Actor` (parent Interface) |
 | `RecorderImpl` | Subscribe to each filter; hold an LRU cache of per-topic ring buffers; remove an evicted topic's shared state; republish the newest record of each topic | `LRUCache` (utilities); `collections.deque`; `ECProducer` ([Share](share.md)); `FunctionGate` |
+
+## Specification: `recorder:1` (approved, not in the source yet)
+
+This section is the contract for the next version of the Recorder. The
+sections above describe the source of today, `recorder:0`. The design and its
+reasons are in the [plan](../design/recorder/recorder_mvp_plan.md). The form
+of the records on disk, and each shared variable, are in
+[record form](../design/recorder/record_form.md). A change to this contract
+needs the project lead's approval.
+
+**Summary.** The Recorder keeps log records on disk, and the history of other
+Services, for example the Registrar. One function, `record`, stores, restores,
+lists, updates and redacts records.
+
+### Requirements
+
+| # | Requirement | Epic |
+|---|---|---|
+| R1 | A record that the Recorder confirmed is available after the process or the system stops abruptly | E2, E3 |
+| R2 | A damaged record is never returned as correct. A reader sees where records are absent | E2 |
+| R3 | An abrupt stop loses at most the log records of about one `write_period` that were not confirmed | E3 |
+| R4 | Records are in the order of arrival at the Recorder. No clock changes the order | E2 |
+| R5 | Storage is permanent. No record goes away because of its age or the number of records | E2 |
+| R6 | When free disk space is low, storage stops, the Recorder reports it, and recording in memory continues | E3 |
+| R7 | With no store, or with a disk fault, the Recorder operates as `recorder:0` does | E3 |
+| R8 | A client can repeat a `store` request. For the newest 4,096 keys of each history, and for each redacted key, that has no effect. The Recorder loads these keys at its start | E5 |
+| R9 | A redacted text is not in a reply, and not in the files of the store | E6 |
+| R10 | `update` and `redact` from the bus are refused, unless the Recorder runs with `--allow_change` | E6 |
+| R11 | Data from the bus is never evaluated, and never becomes a file name | E2, E3 |
+| R12 | Each buffer and each reply has a bound | E3 |
+
+### Functions
+
+| Function | Change from `recorder:0` |
+|---|---|
+| `record(operation, topic_response, kind, ...)` | New |
+| `record_start(topic_path_filter)` | None |
+| `record_stop(topic_path_filter)` | It stops recording, and the stored records stay |
+| `exit()` | New. It ends the process, after a normal stop of the store. `aiko_recorder exit` sends `(exit)` |
+| `stop()` | Refused. It is not on the allow list, because `exit` has the one name for this function |
+
+The first four, and `set_log_level`, are the allow list (P12).
+`recorder_handler` is not on it.
+
+### Requests
+
+```
+(record store   TOPIC_RESPONSE KIND SOURCE ((KEY VALUE) ...))
+(record restore TOPIC_RESPONSE KIND (SOURCE ...) COUNT DURATION)
+(record list    TOPIC_RESPONSE KIND (SOURCE ...))
+(record update  TOPIC_RESPONSE KIND ((NUMBER VALUE) ...))
+(record redact  TOPIC_RESPONSE KIND (NUMBER ...))
+```
+
+| Value | Form |
+|---|---|
+| `TOPIC_RESPONSE` | A topic that the client makes for this request only |
+| `KIND` | `log` or `history`. `store` accepts only `history` |
+| `SOURCE` | For `log`, a log topic. For `history`, the protocol name of the Service that owns it, for example `registrar`. 1 to 256 characters, with no control character and no colon at the end |
+| `(SOURCE ...)` | 1 to 64 sources. `(*)` is all sources. For `log`, each one can be an MQTT topic filter with `+` and `#` |
+| `KEY` | The identity of the record in its source. The same limits as `SOURCE` |
+| `VALUE` | One text. The Recorder does not examine it |
+| `NUMBER` | The number of a record in its kind, from a reply |
+| `COUNT` | The newest records that agree with the sources, 1 to 65,536, or `*` |
+| `DURATION` | Seconds before now, on the clock of the Recorder, 1 or more, or `*` |
+
+- `store` has 1 to 64 records in one request. `update` and `redact` have 1 to
+  4,096.
+- If `COUNT` and `DURATION` are both given, the smaller result applies.
+  `reply_limit` applies after them.
+
+### Replies
+
+Each reply starts with `(item_count N)`, and N messages follow. This is the
+usual form that `do_request()` reads.
+
+| Request | Each message after `(item_count N)` |
+|---|---|
+| `restore log` | `(response (SOURCE NUMBER TIME TEXT [FLAG]) ...)` |
+| `restore history` | `(response (SOURCE NUMBER TIME KEY VALUE [FLAG]) ...)` |
+| `list` | `(response (SOURCE COUNT FIRST_TIME LAST_TIME) ...)` |
+| `store`, `update`, `redact` | One message: `(response (KIND COUNT))` |
+
+- *Order.* Records are oldest first, in the messages and in each message.
+- *Size.* A message has 1 to 64 records. It closes before a record that makes
+  it larger than 65,536 characters, but it always has one record.
+- *`COUNT` in the reply to `store`* is the number of records in the request. They
+  are now all flushed to the disk, or were there already. The Recorder stores
+  all of them or refuses the request. For `update` and `redact`, `COUNT` is the
+  number of records that the request changed, or that already had this change.
+- *Refused.* The reply is `(item_count 0)`, and the Recorder logs a warning
+  with the reason. It refuses a kind or operation that it does not have, and
+  a value that is not correct. It also refuses when it has no store, when
+  the state is `stopped` or `fault`, and a change with no `--allow_change`. An empty result of
+  `restore` or `list` is also `(item_count 0)`.
+- *`TIME`* is the arrival time in UTC. The time of the sender is in the text
+  of the log record.
+- *`NUMBER`* is permanent. After an abrupt stop, the Recorder does not use the
+  numbers of records that were in a reply and not on the disk.
+- *`FLAG`* is absent for a usual record. A reader accepts four values or more:
+
+| `FLAG` | Meaning | `TEXT` or `VALUE` |
+|---|---|---|
+| `updated` | The value was changed after the record was stored | The new value |
+| `redacted` | The text was redacted | `[redacted]` |
+| `binary` | The payload was not text | The payload in base64 |
+| `ended` | The process of `SOURCE` ended here | `process ended` |
+| `abrupt` | The Recorder stopped abruptly before this place. `SOURCE` is `*` | `abrupt stop` |
+| `absent` | Records are absent here. `SOURCE` is `*`, and `NUMBER` is the first absent one | How many are absent |
+
+For `history`, `KEY` is `*` in the last two. A mark does not use one of the
+records of `COUNT`.
+
+A reply to `restore`, and then a reply to `store`:
+
+```
+(item_count 1)
+(response (aiko/robbie/1201/0/log 17 2026-12-29T03:15:07.123456+00:00 13:Frame rate 29)
+ (aiko/robbie/1201/0/log 18 2026-12-29T03:15:08.123456+00:00 [redacted] redacted)
+ (* 19 2026-12-29T03:15:09.000000+00:00 3 absent))
+
+(item_count 1)
+(response (history 64))
+```
+
+The new lines in the example are for a person. The Recorder sends none.
+
+### Rules for a client
+
+1. Make a new response topic for each request. Remove its handler when the
+   reply is complete or the deadline passes.
+2. Give each request a timeout, 5 s by default. It starts with the request, and
+   includes the discovery of the Recorder. `do_request()` waits with no limit
+   unless the caller gives `timeout`, so each caller gives `timeout` and
+   `timeout_handler`.
+3. A reply can be incomplete, because delivery is at-most-once (P1). It is
+   complete only after `(item_count N)` and then N messages. If
+   `(item_count N)` is lost, the reply is not complete, and it is not empty.
+4. After the timeout, do what "After a timeout" says. To send a request again
+   is safe, with a new response topic.
+5. Discover the Recorder with the complete protocol, `recorder:1`. A filter
+   for `recorder:1` does not find `recorder:0`.
+
+### After a timeout
+
+A client cannot know if the request or the reply was lost.
+
+| Request | What can be true | What the client does |
+|---|---|---|
+| `store` | The records are stored, or not | It keeps the records as not stored, and sends them again. A key that is already stored has no effect (R8) |
+| `restore` from the Registrar | Some records did not arrive | It asks one more time. Then it logs a warning, and asks again each 60 s while a Recorder is known |
+| `restore` from the Dashboard Log page, or from `aiko_recorder read` | The same | It shows the part that arrived, and says that the reply is not complete. The command ends with status 1 |
+| `list` | The same | The command shows an error, and ends with status 1 |
+| `update`, `redact` | The change is made, or not | The command says that the result is not known, and ends with status 1. The person repeats the command. The same change again has no effect |
+
+`do_request()` discards the part that arrived. Thus the Log page and
+`aiko_recorder read` collect the messages themselves.
+
+### Command line
+
+```bash
+aiko_recorder [run] [OPTIONS] [TOPIC_PATH_FILTER]
+aiko_recorder exit
+aiko_recorder list   [-b] [SOURCE ...]
+aiko_recorder read   [-b] [-f] [-n COUNT] [--since TIME] [SOURCE ...]
+aiko_recorder add    [-b] SOURCE KEY VALUE
+aiko_recorder update [-b] NUMBER VALUE
+aiko_recorder redact [-b] [--yes] NUMBER ...
+aiko_recorder doctor [--quick] [--json]
+```
+
+Each sub-command uses the running Recorder. Only `--bootstrap`, `-b`, uses the
+store directly, and no command changes to it by itself. Section 4.16, "Command
+line", of the plan has each option.
 
 ## Current limitations and roadmap
 
