@@ -86,19 +86,14 @@ and have tests:
 - After a normal stop, File continued in a file with a damaged line.
 - A line that is not a list, with a correct checksum, stopped the start.
 
-Four items change the contract, and wait for the project lead:
+Four items changed the contract. The project lead decided them on 2026-12-30:
 
-1. *Position.* If the file of a position is lost, `list` after that position
-   cannot show how many records are absent. A position with the number,
-   `(FILE, OFFSET, NUMBER)`, corrects this. No line on the disk changes. It
-   must be decided before E3, because callers store positions.
-2. *`abrupt` mark.* It does not have the size of the jump, so 200,000 and the
-   maximum of 8 MB can never change. `(mark NUMBER AT abrupt PREVIOUS)` has it.
-   It must be decided before the first store in use.
-3. *`update` of a `binary` record.* The contract does not say if its `DATA` is
-   text or base64. It must be decided before E6.
-4. *`redact` of many numbers.* Section 5.1, "Order of the steps", has one mark
-   for one request, and the mark has one `TARGET`. It must be decided before E6.
+1. *Position* (D29). It has the number of the record too, so that `list` shows
+   how many records are absent when the file of a position is lost. Done.
+2. *`abrupt` mark* (D30). It has the number before the jump, so that a later
+   version can change the jump and the maximum of 8 MB. Done.
+3. *`update` of a `binary` record* (D31). The new value is text. E6 writes it.
+4. *`redact` of many numbers* (D32). Each mark has one number. E6 writes it.
 
 ## 4. Traps
 

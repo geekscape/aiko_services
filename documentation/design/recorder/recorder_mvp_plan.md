@@ -85,6 +85,10 @@ Not in this MVP:
 | D27 | `redact` also writes over the text in the files, so that the text is gone from them. This answers Q19 (2026-12-29) | Section 4.12, "Update, redact and roll-ups". It is the one exception to rule 2 of section 4.15. T6.1 tests it. A separate `erase` is not necessary |
 | D28 | The Epic for the store is divided into three: E2, E3 and E6. All Epics have whole numbers in the order of the work, and the tasks follow them. This answers Q20 (2026-12-29) | Section 5, "Epics and tasks", which has the old and new numbers |
 | D29 | A position has the number of its record too: `(FILE, OFFSET, NUMBER)` (2026-12-30) | `list` shows how many records are absent after a position whose file is lost. No line on the disk changes |
+| D30 | An `abrupt` mark, and its line in the summary, have the largest number before the start (2026-12-30) | A later version can change the jump of 200,000 and the maximum size of a file, and still read each older store |
+| D31 | The new value in an `update` is always text, also for a record of bytes (2026-12-30) | E6. The record then has the flag `updated`, and its payload is text |
+| D32 | A `redact` mark has one number. A request with many numbers adds one mark for each (2026-12-30) | E6 |
+| D33 | The defect of `tracked_paths` in `Storage`, which HyperSpace also has, is corrected immediately after the MVP (2026-12-30) | Section 9, item 25 |
 
 ## 3. What the source does today
 
@@ -1848,7 +1852,8 @@ question goes here.
 
 ## 9. Follow-up work, not in this MVP
 
-The first item is urgent and important. It starts immediately after the MVP:
+Two items start immediately after the MVP. The first is the repair of `Storage`
+and HyperSpace, item 25 (D33). It is small. The second is urgent and important:
 **E11, a log for each Service** (section 4.7). E12 is next. The other items
 are:
 
@@ -1916,7 +1921,11 @@ are:
     it that is not UTF-8 text stops all new entries, and `Storage` does not
     flush it. E2 found this. The record store puts a damaged one aside
     (section 3, "Start and stop", of [record form](record_form.md)).
-    HyperSpace has the same problem and no repair
+    HyperSpace has the same problem and no repair. *This starts immediately
+    after the MVP (D33).* The work is: `Storage` reads the list so that a
+    damaged line does not stop it, writes and flushes it safely, and can make
+    it again from the entries. Tests of damage are part of it. The record store
+    then does not need its own repair
 
 Items 19 to 22 are from the review of E0. Each one is separate work with its
 own pull request, and in a different session.
