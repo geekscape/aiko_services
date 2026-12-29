@@ -11,7 +11,7 @@ source:
   - src/aiko_services/main/utilities/logger.py
 related: [design_overview, configuration]
 version: "0.6"
-last_updated: 2026-08-01
+last_updated: 2026-12-29
 ---
 
 # Logger utility
@@ -46,6 +46,24 @@ from aiko_services.main.utilities import get_logger
 _LOGGER = get_logger(__name__)
 _LOGGER.debug("Diagnostic message")
 ```
+
+## Date and time of a log record
+
+The time of a log record is the time of the event, also for a record that
+waits in the ring buffer. The record has one of two forms:
+
+```
+bus:      2026-12-28T17:35:22.897123+00:00     INFO           RECORDER text
+console:  2026-12-29 04:35:22.897 AEDT     INFO           RECORDER text
+```
+
+A record on the MQTT log topic is data, thus it has UTC. The time always
+has six digits for the fraction of a second. A person reads the console,
+thus the console shows local time. Only the time is different between the
+two forms. `display_log_record()` in the
+[UTC ISO 8601 utility](utc_iso8601.md) converts the bus form to the local
+form. A sender of an earlier version writes local time with no zone, and
+that record is shown with no change.
 
 ## For application developers
 
@@ -105,7 +123,8 @@ self.logger.setLevel(log_level_real(item_value))
         ▼
    LoggingHandlerMQTT.emit()
         │── repeated message?  ──► suppress, emit count each period
-        │── option == "all"    ──► print to console
+        │── format the record with UTC time
+        │── option == "all"    ──► print to console, with local time
         │── connected?  yes    ──► publish(topic, record)  (+ drain buffer)
         │               no     ──► ring buffer (128 records, oldest dropped)
 ```
@@ -123,6 +142,9 @@ summarized as `Repeated message count: N` at most once per
   mid-file, after the standalone functions, to soften the circularity.
   `message/mqtt.py` deliberately cannot use `LoggingHandlerMQTT` to
   diagnose itself.
+- `get_logger()` sets the form of the time from the handler. A
+  `LoggingHandlerMQTT` gets UTC. Each other handler gets local time.
+  `LoggingHandlerMQTT` has its own local formatter for the console.
 - `get_logger()` uppercases the last dotted component of `name` and
   **adds a handler on every call** — calling it twice for the same name
   duplicates output.
@@ -150,7 +172,9 @@ From the source `To Do` lists:
 - `AIKO_LOG_REPEAT_DEPTH` (suppressing *sets* of repeating messages) is
   unimplemented
 - `emit()` catches bare `Exception` (marked in-source as hiding problems)
-  and `__del__` is a stub. No unit tests exist for this module
+  and `__del__` is a stub
+- The unit tests in `tests/unit/test_logger.py` examine the time of a log
+  record. They do not examine the other functions of this module
 
 ## Related concepts
 
