@@ -9,7 +9,7 @@ status: draft-for-verification
 ste: adapted
 related: [p_00_DesignPrinciples, s_01_RepositoryLayout,
   s_02_InterfaceComposition]
-last_updated: 2026-11-02
+last_updated: 2026-12-29
 ---
 
 # Aiko Services — Specifications: Runtime, Services, Actors, Agents
@@ -56,6 +56,11 @@ delimiter. The message is then lost, and no error is reported.
 `utilities/parser.py:generate()` applies this rule, and
 `generate_symbol()` applies it to one value, for code that assembles an
 expression itself (ADR-002 consequences).
+
+`LENGTH` MUST count the Unicode code points of `DATA`. It is not a count of
+UTF-8 bytes or of UTF-16 code units. A reader that counts a different unit
+reads a wrong value, and no error is reported. For example, `Zoë 🙂 ok` has the
+length 8, with 12 bytes and 9 UTF-16 code units.
 
 *Rationale (ADR-002):* S-expressions over JSON/protobuf — homoiconic, trivially parsed on
 microcontrollers, human-readable on the wire, LISP heritage. JSON appears only inside specific
