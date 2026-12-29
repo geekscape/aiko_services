@@ -175,7 +175,8 @@ def test_list_after_a_position(make):
     position = None
     seen = []
     while True:                      # as StoreForward does, 3 at a time
-        records = store.list("log", count=3, after=position or (0, -1))
+        records = store.list("log", count=3, 
+            after=position or record_store_module.BEGINNING)
         if not records:
             break
         seen += payloads(records)
@@ -513,8 +514,9 @@ def remove(name, kind="log", link=True):
 def test_no_number_is_used_again(make, tmp_path):
     """Random normal stops, kills, writes that are cut, flushed bytes that
     are lost, and a lost newest file.  "numbers" and "positions" have each
-    one that a client can know.  A position is (FILE, OFFSET), so it is safe
-    only while the disk keeps what it flushed.  A number is always safe"""
+    one that a client can know.  A position has an offset in a file, so it is
+    safe only while the disk keeps what it flushed.  A number is always
+    safe"""
 
     source = random.Random(24)
     done = dict.fromkeys(("stop", "kill", "cut", "truncated", "lost"), 0)
@@ -651,6 +653,26 @@ def test_records_in_damaged_lines_after_a_position_are_absent(make):
     assert payloads(records)[0] == "text 13"
     store.close()
 
+@pytest.mark.parametrize("sources", [None, [A, B]])
+@pytest.mark.parametrize("link", [True, False])
+def test_the_file_of_a_position_is_lost(make, link, sources):
+    """The number in the position shows how many records are absent"""
+
+    fill(make)
+    record = [r for r in make().list("log")
+              if r.position[0] == 1][2]
+    assert record.position[2] == record.number
+    last = lines_of(1)[-1].number
+    remove(1, link=link)
+    for read_only in (True, False):
+        store = make(file_size=SIZE, read_only=read_only)
+        for count in (5, None):
+            records = store.list("log", sources, count, record.position)
+            assert marks(records) == [
+                (record.number + 1, last - record.number)]
+            assert payloads(records)[0] == f"text {last + 1}"
+        store.close()
+
 @pytest.mark.parametrize("name", ["1.index", "summary", "changes"])
 @pytest.mark.parametrize("action", ["file", "link", "cut", "byte", "empty"])
 def test_a_removed_index_is_made_again(make, name, action):
@@ -721,7 +743,8 @@ def simple_list(sources, count):
         for piece in data_of(name).splitlines(keepends=True):
             line = record_store_module.read_line(piece.rstrip(b"\n"))
             if line and piece.endswith(b"\n"):
-                lines.setdefault(line.number, (line, (name, offset)))
+                lines.setdefault(
+                    line.number, (line, (name, offset, line.number)))
             offset += len(piece)
     result = []
     expected = 0

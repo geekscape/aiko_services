@@ -84,6 +84,7 @@ Not in this MVP:
 | D26 | `Storage` operates like a file system. It holds entries, and does not know what is in them. Each command, such as `aiko_hyperspace` or `aiko_recorder`, decides that, and commands share a form when it makes sense. The Recorder uses `Storage` as it is today, at version 0, and has seven functions of its own for records. A stored record is redacted, and not removed. This answers Q15 (2026-12-29) | Section 4.2, "Store", and section 4.12. `Storage` gets version 1 only when it is really necessary. The number of functions in P7 is a guide, and not a limit |
 | D27 | `redact` also writes over the text in the files, so that the text is gone from them. This answers Q19 (2026-12-29) | Section 4.12, "Update, redact and roll-ups". It is the one exception to rule 2 of section 4.15. T6.1 tests it. A separate `erase` is not necessary |
 | D28 | The Epic for the store is divided into three: E2, E3 and E6. All Epics have whole numbers in the order of the work, and the tasks follow them. This answers Q20 (2026-12-29) | Section 5, "Epics and tasks", which has the old and new numbers |
+| D29 | A position has the number of its record too: `(FILE, OFFSET, NUMBER)` (2026-12-30) | `list` shows how many records are absent after a position whose file is lost. No line on the disk changes |
 
 ## 3. What the source does today
 
@@ -322,8 +323,8 @@ names its response topic (P3), and `record` is on the FunctionGate allow list
   ```
 
 - *Order and position.* The order in the sequence is the arrival order of all
-  sources, and no clock can change it (D3). A position is the file number and
-  the offset.
+  sources, and no clock can change it (D3). A position is the file number,
+  the offset, and the number of the record.
 - *Index and summary.* They only make a read faster. File makes the index when
   a file closes, then adds one line to the summary. The index of the active
   file is in memory. If an index or the summary is absent or incomplete, File
@@ -822,8 +823,8 @@ records are hard to change later, so E2 includes them:
    position, with the oldest record first
 3. Each `add`, `update` and `redact` gets a new, higher
    position in its sequence. A position is never used again. In a permanent
-   store, this is also true after a restart. For File it is the file number
-   and the offset. A caller stores it, and does not interpret it
+   store, this is also true after a restart. For File it is the file number,
+   the offset and the number of the record (D29). A caller stores it, and does not interpret it
 4. A caller can ask that data is on disk before the reply
 
 ### 4.9 Protocol versions

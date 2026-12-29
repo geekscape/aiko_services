@@ -76,9 +76,11 @@ on the bus are in [recorder.md](../../concepts/recorder.md).
   "Start"). One file has at most 149,797 lines, because the smallest line has
   56 bytes. Thus a number that was lost, or that a client saw before the flush,
   never goes to a different record.
-- *Position.* `(FILE, OFFSET)`: the file number and the offset in bytes of the
-  start of the line. A caller stores it, and does not interpret it. After a
-  write error, a record can be in two files, and each position is correct.
+- *Position.* `(FILE, OFFSET, NUMBER)`: the file number, the offset in bytes
+  of the start of the line, and the number of the line. A caller stores it, and
+  does not interpret it. If the file is lost, a reader that continues after the
+  position uses `NUMBER` to show how many records are absent. After a write
+  error, a record can be in two files, and each position is correct.
 
 ### 1.4 Marks
 

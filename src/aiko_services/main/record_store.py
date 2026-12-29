@@ -67,7 +67,7 @@ RETRY_MAXIMUM = 60.0                 # seconds between attempts after an error
 
 STORAGE_PATHS = "_hyperspace_/tracked_paths"         # a file of Storage
 
-BEGINNING = (0, -1)                  # the position before the first record
+BEGINNING = (0, -1, -1)              # the position before the first record
 
 FLAG_BINARY = "binary"               # the payload is bytes
 FLAG_UPDATED = "updated"             # "payload" is a later value
@@ -277,7 +277,10 @@ class RecordStore(Interface):
 
         "after" is the position of a record: the list starts with the record
         after it, and "count" then selects the oldest ones.  BEGINNING is
-        the position before the first record"""
+        the position before the first record.
+
+        If records after "after" are lost, a record with the flag "absent"
+        shows how many, also when the file of the position is lost"""
 
     @abstractmethod
     def update(self, kind, changes):
@@ -1254,8 +1257,8 @@ class _Sequence:
         if not view.is_part:
             view.low = 0
 
-    def _list_after(self, view, file_after, offset):
-        view.low = 0 if (file_after, offset) == BEGINNING else None
+    def _list_after(self, view, file_after, offset, number):
+        view.start_after(number)
         for file in self._files:
             if file < file_after:
                 continue
@@ -1264,22 +1267,11 @@ class _Sequence:
                 contents.first > view.last_number():
                 return
             if file == file_after and offset >= 0:
-                self._read_after(view, file, offset)
+                pieces = self._pieces(file, offset)
+                size = len(next(pieces, b""))
+                self._read_forward(view, file, pieces, offset + size)
             else:
                 self._read_file(view, file, contents, is_newest=False)
-
-    def _read_after(self, view, file, offset):
-        pieces = self._pieces(file, offset)
-        piece = next(pieces, b"")
-        line = _read_piece(piece)
-        if line is None or line.number is None:  # it is damaged now
-            numbers = [line.number for position, line in self._lines_of(file)
-                       if position < offset and line and
-                       line.number is not None]
-            view.start_after(max(numbers, default=-1))
-        else:
-            view.start_after(line.number)
-        self._read_forward(view, file, pieces, offset + len(piece))
 
     def _lines_of(self, file):
         offset = 0
@@ -1378,7 +1370,7 @@ class _Sequence:
 
         if line and line.number is not None:
             if offset < self._failed.get(file, offset + 1):
-                view.add(line, (file, offset))
+                view.add(line, (file, offset, line.number))
             elif is_covered:
                 view.cover(line.number, line.number, line.at)
 
