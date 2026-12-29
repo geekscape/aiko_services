@@ -44,7 +44,7 @@ from aiko_services.main.utilities.parser import generate_symbol, parse
 
 __all__ = [
     "BEGINNING", "FLAG_ABRUPT", "FLAG_ABSENT", "FLAG_BINARY", "FLAG_ENDED",
-    "KINDS", "Line", "Record", "RecordStore",
+    "FLAG_REDACTED", "FLAG_UPDATED", "KINDS", "Line", "Record", "RecordStore",
     "RecordStoreFileImpl", "history_line", "mark_line", "read_line",
     "record_line", "record_store_args", "update_line"
 ]
@@ -70,6 +70,8 @@ STORAGE_PATHS = "_hyperspace_/tracked_paths"         # a file of Storage
 BEGINNING = (0, -1)                  # the position before the first record
 
 FLAG_BINARY = "binary"               # the payload is bytes
+FLAG_UPDATED = "updated"             # "payload" is a later value
+FLAG_REDACTED = "redacted"           # the payload was removed
 FLAG_ENDED = "ended"                 # the process of the source ended here
 FLAG_ABRUPT = "abrupt"               # the store stopped abruptly before this
 FLAG_ABSENT = "absent"               # "payload" is how many records are absent
@@ -232,7 +234,8 @@ class Record(namedtuple(
     "Record", "number at source key payload flag position")):
     """What list() gives.  "key" is None for the kind "log".  "flag" is None
     for a usual record.  "position" is None until the record is on the disk:
-    a caller stores it, and does not interpret it.
+    a caller stores it, and does not interpret it.  A redacted record keeps
+    its number, time, source and key, and its payload is None.
 
     "abrupt" and "absent" are for all sources, so their source is "*".  The
     number of "absent" is the first absent one"""
@@ -666,6 +669,8 @@ class _Sequence:
         self._summary_id = None      # what _load() read, for "read_only"
         self._changes = {}           # NUMBER: the line of an update or redact
         self._changes_ok = False     # "changes" on the disk is complete
+        self._updated = {}           # NUMBER of a record: its value
+        self._redacted = set()       # numbers of records
         self._found = {}             # file: (damaged, absent) lines
         self._active = None          # _Contents of the file in use
         self._file = None            # its file descriptor
@@ -838,6 +843,14 @@ class _Sequence:
                 if number not in self._changes:
                     self._changes[number] = piece
                     self._changes_ok = False
+        self._updated = {}
+        self._redacted = set()
+        for number, piece in sorted(self._changes.items()):
+            line = _read_piece(piece)
+            if line.word == "update":          # the largest number is last
+                self._updated[line.values[0]] = line.values[1]
+            elif _target_of(line) >= 0:
+                self._redacted.add(line.values[1])
 
     def _changes_in(self, file):
         offsets = self._index_of(file).offsets.get(None, [])
@@ -1176,18 +1189,31 @@ class _Sequence:
         else:
             self._list_after(view, *after)
         records = view.records
-        for first, last, at in view.gaps(self._starts):
+        for first, last, at in view.gaps(self._starts, self._changes):
             if not isinstance(at, str):        # the first correct line in it
                 at = next((line.at for _, line in self._lines_of(at)
                            if line and line.number is not None), None)
             records[first] = Record(first, at, "*", None, last - first + 1,
                 FLAG_ABSENT, None)
-        records = [records[number] for number in sorted(records)]
+        records = [self._apply_changes(records[number])
+                   for number in sorted(records)]
         if self._kind == "history":
             records = [record._replace(key="*") if record.source == "*"
                        else record for record in records]
         return _newest(records, count) if after is None  \
             else _oldest(records, count)
+
+    def _apply_changes(self, record):
+        """A redact is final: an update has no effect, whatever its number"""
+
+        if record.flag in MARKS:
+            return record
+        if record.flag == FLAG_REDACTED or record.number in self._redacted:
+            return record._replace(payload=None, flag=FLAG_REDACTED)
+        if record.number in self._updated:
+            return record._replace(
+                payload=self._updated[record.number], flag=FLAG_UPDATED)
+        return record
 
     def _list_newest(self, view):
         """From the newest file back, until there are enough records.  After
@@ -1365,7 +1391,7 @@ class _Sequence:
                         gaps.cover(line.number, line.number, line.at)
             gaps.low = 0
             report["absent"] = sum(last - first + 1
-                for first, last, _ in gaps.gaps(self._starts))
+                for first, last, _ in gaps.gaps(self._starts, self._changes))
         return report
 
     def _check_file(self, file, report):
@@ -1479,7 +1505,11 @@ class _View:
             old = self.records.get(line.number)
             if old is None or old.position is None or  \
                 position is not None and position < old.position:
+                if old and old.flag == FLAG_REDACTED:  # one copy is enough
+                    record = record._replace(flag=FLAG_REDACTED)
                 self.records[line.number] = record
+            elif record.flag == FLAG_REDACTED:
+                self.records[line.number] = old._replace(flag=record.flag)
             if record.flag not in MARKS:
                 self._usual.add(line.number)
 
@@ -1497,7 +1527,7 @@ class _View:
             return Record(line.number, line.at, source, None, None,
                 FLAG_ENDED, position)
         key = line.values[1] if len(line.values) == 3 else None
-        flag = FLAG_BINARY if line.word == "binary" else None
+        flag = {"binary": FLAG_BINARY, "redact": FLAG_REDACTED}.get(line.word)
         return Record(line.number, line.at, source, key, line.values[-1],
             flag, position)
 
@@ -1514,10 +1544,11 @@ class _View:
     def last_number(self):
         return max(last for _, last, _ in self._ranges)
 
-    def gaps(self, starts):
+    def gaps(self, starts, changes):
         """(FIRST, LAST, at) for the numbers that have no line.  "at" is for
         the line after them, as in cover().  An abrupt start goes over
-        NUMBER_JUMP numbers, which were never records"""
+        NUMBER_JUMP numbers, which were never records.  A number in "changes"
+        is not a record"""
 
         result = []
         expected = self.low
@@ -1526,6 +1557,8 @@ class _View:
                 gaps = [(expected, first - 1)]
                 for number in starts:
                     gaps = _without(gaps, number - NUMBER_JUMP, number - 1)
+                for number in changes:
+                    gaps = _without(gaps, number, number)
                 result += [(*gap, at) for gap in gaps]
             expected = max(expected or 0, last + 1)
         return result

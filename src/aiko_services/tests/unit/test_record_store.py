@@ -22,6 +22,7 @@ from aiko_services.main.record_store import (
     RecordStoreFileImpl, record_store_args
 )
 from aiko_services.main.storage import Storage, StorageFileImpl
+from aiko_services.main.utilities.parser import generate_symbol
 
 A = "aikotest/host/1/0/log"
 B = "aikotest/host/2/0/log"
@@ -1006,6 +1007,146 @@ def test_no_name_makes_a_file(make, tmp_path):
         record, = store.list("history", [name])
         assert (record.key, record.payload) == (name, f"value {name}")
     assert store.check()["log"]["problems"] == []
+    store.close()
+
+# T2.8: lines that Epic E6 writes.  Here, the test writes them
+
+NOW = "2026-12-29T03:15:08.123456+00:00"
+
+def redact_line(line):
+    """The new bytes of a record, from section 5.3 of the record form"""
+
+    text = line.values[-1].replace("\\", "\\\\").replace("\n", "\\n")
+    size = len(text.encode()) - len(text)
+    space = "  " if len(line.values) == 3 else " "
+    names = " ".join(map(generate_symbol, line.values[:-1]))
+    data = f"{len(text)}:{'*' * len(text)}{' ' * size}" if text else '""'
+    return record_store_module._close_line(
+        f"(redact{space}{line.number} {line.at} {names} {data}")
+
+def write_lines(make, kind="log", form=lambda number: []):
+    """A store with ten records, then the lines, and one more record"""
+
+    store = make()
+    for index in range(10):
+        key = f"key {index}" if kind == "history" else None
+        assert store.add(kind, A, f"é {index}\n", key) == index
+    store.flush()
+    kill(store)
+    lines = form(10)
+    with open(f"{kind}/0", "ab") as file:
+        file.write(b"".join(lines))
+        file.write(record_store_module.mark_line(
+            10 + len(lines), NOW, "stop"))
+    return make()
+
+def redact_mark(number, target):
+    return record_store_module.mark_line(
+        number, NOW, "redact", target, [(0, 0, 100)])
+
+def value_of(store, number, kind="log", **arguments):
+    record, = [record for record in store.list(kind, **arguments)
+               if record.number == number]
+    return record.payload, record.flag
+
+@pytest.mark.parametrize("kind", ["log", "history"])
+def test_an_update_line_is_applied(make, kind):
+    update_line = record_store_module.update_line
+    store = write_lines(make, kind, lambda number: [
+        update_line(number, NOW, 3, "first"),
+        update_line(number + 1, NOW, 3, "second é\n"),
+        update_line(number + 2, NOW, 4, "")])
+    for arguments in ({}, {"sources": [A]}, {"count": 8}):
+        assert value_of(store, 3, kind, **arguments) ==  \
+            ("second é\n", "updated")
+        assert value_of(store, 4, kind, **arguments) == ("", "updated")
+        assert value_of(store, 5, kind, **arguments) == ("é 5\n", None)
+    records = store.list(kind)
+    assert [record.number for record in records] == list(range(10))
+    before = lines_of(0, kind)[3]
+    assert (records[3].at, records[3].source, records[3].position[0]) ==  \
+        (before.at, A, 0)
+    assert records[3].key == ("key 3" if kind == "history" else None)
+    assert marks(records) == []
+    store.close()
+    remove(0, kind)                                   # only in "changes"
+    store = make()
+    store.add(kind, A, "after", "key" if kind == "history" else None)
+    store.flush()
+    assert data_of("changes", kind).count(b"(update ") == 3
+    store.close()
+
+@pytest.mark.parametrize("kind", ["log", "history"])
+def test_a_redact_line_hides_the_record(make, kind):
+    """The mark alone, the new line alone, and both"""
+
+    store = write_lines(make, kind, lambda number: [
+        redact_mark(number, 3), redact_mark(number + 1, 4)])
+    store.close()
+    data = data_of(0, kind)
+    for index in (4, 5):
+        line = lines_of(0, kind)[index]
+        old = data.split(b"\n")[index] + b"\n"
+        new = redact_line(line)
+        assert len(new) == len(old)
+        data = data.replace(old, new)
+    with open(f"{kind}/0", "r+b") as file:
+        file.write(data)
+    for read_only in (True, False):
+        store = make(read_only=read_only)
+        for arguments in ({}, {"sources": [A]}, {"count": 8}):
+            for number in (3, 4, 5):
+                assert value_of(store, number, kind, **arguments) ==  \
+                    (None, "redacted")
+        records = store.list(kind)
+        assert [r.number for r in records] == list(range(10))
+        assert {r.source for r in records} == {A}
+        assert records[4].key == ("key 4" if kind == "history" else None)
+        assert store.check()[kind]["problems"] == []
+        store.close()
+
+def test_a_redacted_copy_hides_the_other_copy(make):
+    """After a write error, a record can be in two files"""
+
+    store = make(file_size=SIZE)
+    for index in range(12):
+        store.add("log", A, f"text {index}")
+    store.close()
+    names = files()
+    first = lines_of(0)[-1]
+    with open(f"log/{names[-1]}", "ab") as file:
+        file.write(redact_line(first))
+    remove("summary")
+    store = make(file_size=SIZE)
+    for arguments in ({}, {"sources": [A]}, {"count": 12}):
+        assert value_of(store, first.number, **arguments) ==  \
+            (None, "redacted")
+    store.close()
+
+def test_a_redact_is_final(make):
+    update_line = record_store_module.update_line
+    store = write_lines(make, "log", lambda number: [
+        update_line(number, NOW, 3, "before"), redact_mark(number + 1, 3),
+        update_line(number + 2, NOW, 3, "after")])
+    assert value_of(store, 3) == (None, "redacted")
+    store.close()
+    with open("log/changes", "rb") as file:
+        assert file.read().count(b"\n") == 3
+    remove("changes")
+    assert value_of(make(), 3) == (None, "redacted")
+
+def test_an_unknown_word_is_ignored_and_counted(make):
+    close_line = record_store_module._close_line
+    store = write_lines(make, "log", lambda number: [
+        close_line(f"(future {number} {NOW} {A} 4:text"),
+        close_line(f"(mark {number + 1} {NOW} future x")])
+    assert payloads(store.list("log")) ==  \
+        [f"é {index}\n" for index in range(10)]
+    assert marks(store.list("log")) == []
+    assert files() == [0]                             # this is no damage
+    report = store.check()["log"]
+    assert report["unknown"] == 2
+    assert (report["damaged"], report["absent"]) == (0, 0)
     store.close()
 
 # --------------------------------------------------------------------------- #
