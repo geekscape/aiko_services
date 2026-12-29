@@ -9,7 +9,7 @@ status: draft-for-verification
 ste: adapted
 related: [p_00_DesignPrinciples, s_00_Specifications, e_03_FirstClassAgents,
   ../adr/ADR-021_SynthesizedDefaultInit, ../adr/ADR-022_CompositionBoundary]
-last_updated: 2026-11-01
+last_updated: 2026-12-29
 ---
 
 # Aiko Services — Design by Composition of Interfaces
@@ -179,6 +179,9 @@ diffs it against this document.
   no `query`. Contract promotion in e_10 §2.2.)* *(Amended 2026-10-29: a `history` record
   appends `time_add` and `time_remove`, both `time.monotonic()`, so a reader accepts six
   fields or more. A wall-clock record of each Service is deferred work.)*
+  *(Approved 2026-12-29, not in the source yet: `registrar:3` gives both times in UTC, adds
+  `(sync history)`, and stores its history in the Recorder. The contract is in
+  `documentation/concepts/registrar.md`, "Specification". ADR-031.)*
 - `ProcessManager` (refines `Actor`) — `spawn(command, specification)`, `terminate(process_id)`.
   *(Verified 2026-11-01: the functions are `create(command, arguments, uid, cwd)`,
   `destroy(uid, kill)`, `dump()`, `exit(grace_time)` and `list(topic_response, uid)`.
@@ -189,6 +192,12 @@ diffs it against this document.
   The functions are `record_start(topic_filter)` and `record_stop(topic_filter)`: `stop` is
   the framework's control verb and takes no argument, the clash ADR-025 decision 1 resolved
   for `exit`. The filter identifies a recording until replay needs its own.)*
+  *(Approved 2026-12-29, not in the source yet: in `recorder:1`, the name `record` is not the
+  function above. It is `record(operation, topic_response, kind, …)`, with the operations
+  `store`, `restore`, `list`, `update` and `redact`. To start and stop a recording stays
+  `record_start` and `record_stop`. `exit()` ends the process, as in `ProcessManager`, and
+  `stop` is denied. The contract is in
+  `documentation/concepts/recorder.md`, "Specification". ADR-031.)*
 
 **pipeline/**
 

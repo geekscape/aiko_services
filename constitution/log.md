@@ -6,6 +6,20 @@ Every substantive change appends an entry under its date heading
 This journal begins at the constitution's first public release. The
 pre-publication history is maintained privately.
 
+## 2026-12-29
+
+- **Creation** — [adr/ADR-031_RecorderStoreAndHistory.md](adr/ADR-031_RecorderStoreAndHistory.md),
+  a proposal that waits for the project lead's acceptance. The Recorder keeps log records and
+  the history of other Services on disk. The Registrar restores its history from it. The number
+  is claimed in the registry in the same change.
+- **Update** — [s_02_InterfaceComposition.md](s_02_InterfaceComposition.md): the `Recorder` and
+  `Registrar` entries name the approved contracts `recorder:1` and `registrar:3`, which are not
+  in the source yet. The name `record` gets a new meaning, and `record_start` and `record_stop`
+  keep theirs. `recorder:1` has `exit()`, and denies `stop`.
+- **Update** — [s_00_Specifications.md](s_00_Specifications.md) §1.1: `LENGTH` counts Unicode
+  code points. This states what `parse()` and `generate()` do. It is necessary for an
+  implementation in a language that counts bytes or UTF-16 code units.
+
 ## 2026-12-18
 
 - **Creation** — [adr/ADR-030_StoreForwardDesignCriteria.md](adr/ADR-030_StoreForwardDesignCriteria.md):
