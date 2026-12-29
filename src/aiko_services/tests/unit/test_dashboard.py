@@ -638,6 +638,45 @@ def test_local_time_is_the_default(monkeypatch):
     assert result.exit_code == 0, result.output
     assert frames._DISPLAY_UTC is False
 
+# The log page ------------------------------------------------------------ #
+
+LOG_TAIL = "     INFO           RECORDER a  text"
+LOG_RECORD = "2026-11-05T06:20:00.123456+00:00" + LOG_TAIL
+
+def log_page_lines(*records):
+    """LogUI with no screen: the lines that _update() gives its widget"""
+
+    log_ui = frames.LogUI.__new__(frames.LogUI)
+    log_ui.parent = SimpleNamespace(_update_field=lambda *arguments:
+        FrameCommon._update_field(None, *arguments))
+    log_ui._log_widget = SimpleNamespace(_options=[], options=[], width=120)
+    log_ui.log_buffer = []
+    log_ui.log_show_latest = True
+    for record in records:
+        log_ui._topic_log_handler(None, "topic", record)
+    log_ui._update(0)
+    assert log_ui.log_buffer == list(records)        # kept as it arrived
+    return [option[0][0] for option in log_ui._log_widget.options]
+
+def test_the_log_page_shows_local_time(tokyo):
+    assert log_page_lines(LOG_RECORD) ==  \
+        ["2026-11-05 15:20:00.123 JST" + LOG_TAIL]
+
+def test_the_log_page_shows_utc_when_asked(tokyo):
+    set_display_utc(True)
+
+    assert log_page_lines(LOG_RECORD) == [LOG_RECORD]
+
+@pytest.mark.parametrize("utc", [False, True], ids=["local", "utc"])
+def test_the_log_column_title_lines_up(utc, tokyo):
+    set_display_utc(utc)
+    title = frames.log_title()
+    line = log_page_lines(LOG_RECORD)[0]
+
+    assert title.startswith("Date       Time ")
+    assert title.index("Log level") + len("Log level") ==  \
+        line.index("INFO") + len("INFO")
+
 # A form, on a real terminal ---------------------------------------------- #
 
 @needs_pty

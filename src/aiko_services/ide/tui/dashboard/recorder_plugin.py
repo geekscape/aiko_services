@@ -41,6 +41,7 @@ from aiko_services.main.connection import ConnectionState
 from aiko_services.ide.tui.dashboard import (
     LogLevelPopupMenu, LogUI, ServiceFrame,
 )
+from aiko_services.ide.tui.dashboard.frames import display_log
 from aiko_services.main.recorder import Recorder
 
 __all__ = ["RecorderFrame", "RecorderPage", "plugins"]
@@ -58,6 +59,7 @@ STATE_KEYS = (
 )
 
 RECORD_WIDTH = 96          # a log record is long; the table shows the start
+RECORD_LINES = 16          # the newest records that the pop-up shows
 
 class RecorderPage:
     """The page's decisions, with no screen and no network"""
@@ -84,6 +86,19 @@ class RecorderPage:
         return [str(item)]
 
     @staticmethod
+    def record_line(record):
+        """One record as shown: converted first, then cut to the width"""
+
+        return display_log(record)[:RECORD_WIDTH]
+
+    @staticmethod
+    def record_lines(cache, topic):
+        """The newest records of one topic as shown, oldest first"""
+
+        records = RecorderPage.records(cache, topic)[-RECORD_LINES:]
+        return [RecorderPage.record_line(record) for record in records]
+
+    @staticmethod
     def topic_rows(cache):
         """[(topic, held, newest)] for each recorded topic, by topic"""
 
@@ -94,7 +109,8 @@ class RecorderPage:
         for topic in sorted(topics):
             records = RecorderPage.records(cache, topic)
             newest = records[-1] if records else ""
-            rows.append((topic, str(len(records)), newest[:RECORD_WIDTH]))
+            rows.append(
+                (topic, str(len(records)), RecorderPage.record_line(newest)))
         return rows
 
     @staticmethod
@@ -269,10 +285,10 @@ class RecorderFrame(ServiceFrame):
         if row is None or row >= len(self.topic_widget.options):
             return
         topic = self.topic_widget.options[row][0][0]
-        records = self.page.records(self._cache(), topic)
-        if not records:
+        lines = self.page.record_lines(self._cache(), topic)
+        if not lines:
             return self._popup(f"No records for {topic}", ["OK"])
-        text = "\n".join(record[:RECORD_WIDTH] for record in records[-16:])
+        text = "\n".join(lines)
         self._popup(f"{topic}\n\n{text}", ["OK"])
 
     # Drawing ---------------------------------------------------------- #

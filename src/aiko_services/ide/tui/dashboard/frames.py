@@ -45,13 +45,14 @@ from asciimatics.widgets.utilities import THEMES
 import aiko_services as aiko  # designed to be external to the main framework
 from aiko_services.main.connection import ConnectionState
 from aiko_services.main.utilities import (
-    display_time, get_mqtt_configuration, parse
+    display_log_record, display_time, epoch_to_utc_iso,
+    get_mqtt_configuration, parse
 )
 
 __all__ = [
     "Field", "FormFrame", "FrameCommon", "ListRequest", "LogUI",
-    "ServiceFrame", "choice_field", "display_value", "radio_field",
-    "set_display_utc", "text_field",
+    "ServiceFrame", "choice_field", "display_log", "display_value",
+    "log_title", "radio_field", "set_display_utc", "text_field",
 ]
 
 # Date and time on display
@@ -70,6 +71,18 @@ def set_display_utc(utc):
 
 def display_value(value):
     return display_time(value, _DISPLAY_UTC)
+
+def display_log(record):
+    """A log record for display: only its date/time is converted"""
+
+    return display_log_record(record, _DISPLAY_UTC)
+
+def log_title():
+    """The log column title.  "Log level" ends where the level name ends,
+    which follows the width of a date/time as it is on display now"""
+
+    width = len(display_log(epoch_to_utc_iso(time.time())))
+    return "Date       Time".ljust(width) + "Log level Message"
 
 _FRAME_UPDATE_RATE = 20 / 4  # 5 Hz (assuming update rate is roughly 20 Hz)
 _LOG_RING_BUFFER_SIZE = 128
@@ -294,7 +307,7 @@ class LogUI:
 
         self._log_widget = MultiColumnListBox(
             height, ["<0"], options=[],
-            titles=["Date       Time        Log level Message"]
+            titles=[log_title()]
         )
         layout_0 = Layout([1])
         parent.add_layout(layout_0)
@@ -363,7 +376,8 @@ class LogUI:
             for log_record in self.log_buffer:
             #   log_records.append((log_record,))  # No record line wrapping
                 self.parent._update_field(         # With record line wrapping
-                    log_records, None, log_record, self._log_widget.width)
+                    log_records, None, display_log(log_record),
+                    self._log_widget.width)
         self._log_widget.options = [
             (log_record, row_index)
             for row_index, log_record in enumerate(log_records)
