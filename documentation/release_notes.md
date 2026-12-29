@@ -8,7 +8,7 @@ audience: [developers, end-users]
 status: operational
 ste: false
 version: "0.8-dev"
-last_updated: 2026-12-29
+last_updated: 2026-12-30
 ---
 
 # Aiko Services release notes
@@ -425,6 +425,14 @@ first item below).  For Python code:
   zone.  The console and the Dashboard show local time with its zone, and
   *aiko_dashboard --utc* shows UTC.  A program that reads the time at the
   start of a log record must read the new form
+
+* *parse()* is about 2 times faster for a usual message, and 6 times for a
+  message of 64 KB.  Its results are the same.  *generate()* gives a length
+  to text that starts with a quote, for example *3:'q'*.  Before, *parse()*
+  removed those quotes.  An older receiver reads the new form correctly
+
+* A repeated log record that has *%* arguments shows its *Repeated message
+  count*.  Before, that line was lost and Python printed a *TypeError*
 
 ### Testing
 

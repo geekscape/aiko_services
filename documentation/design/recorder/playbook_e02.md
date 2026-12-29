@@ -1,6 +1,6 @@
 # Playbook E2: a safe store for records
 
-**Status:** Waits for the project lead's approval. **Model:** Opus 5.6.
+**Status:** Approved 2026-12-30. T2.1 is done. **Model:** Opus 5.6.
 **Review:** Fable 5.2, for the record form and the file layout. **Needs:** E0.
 Read [the common steps](playbook_common.md) first.
 
