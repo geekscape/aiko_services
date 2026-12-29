@@ -46,10 +46,13 @@
 #
 # utc_iso_to_local(datetime_utc_iso): UTC ISO format in local UTC ISO format
 #
-# display_time(value, utc): A date/time for a person to read.  Local time
-# is the default, because that is what a person compares against a clock
-# on a wall.  Anything that is not a date/time with a known offset is
+# display_time(value, utc, milliseconds): A date/time for a person to read.
+# Local time is the default, because that is what a person compares against
+# a clock on a wall.  Anything that is not a date/time with a known offset is
 # returned unchanged, so this is safe to apply to every value on display
+#
+# display_log_record(record, utc): A log record for a person to read.  Only
+# the first field, the date/time, is converted
 # 
 # Notes
 # ~~~~~
@@ -60,7 +63,8 @@ from datetime import date, datetime, timezone
 import re
 
 __all__ = [
-   "datetime_epoch", "datetime_now_utc_iso", "display_time",
+   "datetime_epoch", "datetime_now_utc_iso",
+   "display_log_record", "display_time",
    "epoch_to_utc_iso", "local_iso_now", "utc_iso_since_epoch",
    "utc_iso_to_datetime", "utc_iso_to_local"
 ]
@@ -72,6 +76,8 @@ __all__ = [
 _DATETIME_AWARE = re.compile(
     r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})$")
 
+_FIRST_FIELD = re.compile(r"\S+")     # used with match(): at the start only
+
 # --------------------------------------------------------------------------- #
 
 def datetime_epoch():
@@ -81,11 +87,29 @@ def datetime_epoch():
 def datetime_now_utc_iso():
     return datetime.now(tz=timezone.utc).isoformat()
 
-def display_time(value, utc=False):
+def display_log_record(record, utc=False):
+    """A log record for a person to read: its first field, the date/time,
+    in local time with milliseconds.  The text after that field is exactly
+    as it arrived.  A record that does not start with an aware date/time is
+    returned unchanged"""
+
+    if utc or not isinstance(record, str):
+        return record
+    first = _FIRST_FIELD.match(record)
+    if not first:
+        return record
+    stamp = first.group()
+    shown = display_time(stamp, milliseconds=True)
+    if shown == stamp:
+        return record
+    return shown + record[first.end():]
+
+def display_time(value, utc=False, milliseconds=False):
     """A date/time for a person to read, in local time by default.
 
     "utc" returns the value as it is stored, which is what comparing two
-    hosts in different zones needs.  Everything else is returned
+    hosts in different zones needs.  "milliseconds" adds them to the time,
+    truncated and not rounded.  Everything else is returned
     unchanged, so a caller can apply this to every value it displays
     without first asking which ones are date/times"""
 
@@ -103,11 +127,13 @@ def display_time(value, utc=False):
     if not zone.isalpha():            # a numeric name reads worse than +11:00
         offset = local.strftime("%z")
         zone = f"{offset[:3]}:{offset[3:]}" if offset else ""
-    return f"{local:%Y-%m-%d %H:%M:%S}" + (f" {zone}" if zone else "")
+    fraction = f".{local.microsecond // 1000:03d}" if milliseconds else ""
+    return f"{local:%Y-%m-%d %H:%M:%S}{fraction}" +  \
+           (f" {zone}" if zone else "")
 
 def epoch_to_utc_iso(seconds_since_epoch):
     utc = datetime.fromtimestamp(seconds_since_epoch, tz=timezone.utc)
-    return utc.isoformat()
+    return utc.isoformat(timespec="microseconds")    # a zero fraction too
 
 def local_iso_now():
   return utc_iso_to_local(datetime_now_utc_iso())
@@ -124,7 +150,7 @@ def utc_iso_since_epoch(datetime_utc_iso):
 
 def utc_iso_to_datetime(datetime_utc_iso):
 #   datetime_utc = date.fromisoformat(datetime_utc_iso)  # should work :(
-    if len(datetime_utc_iso) == 25:
+    if "." not in datetime_utc_iso:    # "%z" reads "Z" and each offset
         strp_isoformat = "%Y-%m-%dT%H:%M:%S%z"
     else:
         strp_isoformat = "%Y-%m-%dT%H:%M:%S.%f%z"
@@ -133,8 +159,7 @@ def utc_iso_to_datetime(datetime_utc_iso):
 
 def utc_iso_to_local(datetime_utc_iso):
     datetime_utc = utc_iso_to_datetime(datetime_utc_iso)
-    datetime_local = datetime_utc.replace(
-        tzinfo=timezone.utc).astimezone(tz=None)
+    datetime_local = datetime_utc.astimezone(tz=None)
     return datetime_local.isoformat().replace("T", " ")[:19]
 
 # --------------------------------------------------------------------------- #

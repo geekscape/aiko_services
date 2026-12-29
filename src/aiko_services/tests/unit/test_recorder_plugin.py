@@ -15,6 +15,9 @@
 # ~~~~~
 # - Key events through the pseudo-terminal, for the two dialogues
 
+import os
+import time
+
 import pytest
 
 asciimatics = pytest.importorskip("asciimatics")
@@ -22,6 +25,7 @@ asciimatics = pytest.importorskip("asciimatics")
 from aiko_services.ide.tui.dashboard.recorder_plugin import (  # noqa: E402
     KEYS, RECORD_WIDTH, RecorderPage, plugins,
 )
+from aiko_services.ide.tui.dashboard import set_display_utc   # noqa: E402
 from aiko_services.tests.unit.dashboard_screen import (       # noqa: E402
     draw_frame, pty_available,
 )
@@ -172,6 +176,40 @@ def test_the_title_says_how_much_it_holds_and_let_go(page):
 
 def test_the_title_of_a_recorder_that_has_recorded_nothing(page):
     assert page.title({}) == "topics: 0   records: 0   evicted: 0"
+
+# The time of a log record ------------------------------------------------ #
+
+LOG_TAIL = " INFO SERVICE " + "x" * 200
+LOG_RECORD = "2026-11-05T06:20:00.123456+00:00" + LOG_TAIL
+LOG_CACHE = {"lru_cache": {TOPIC: [LOG_RECORD]}}
+
+@pytest.fixture
+def tokyo(monkeypatch):
+    if not hasattr(time, "tzset"):
+        pytest.skip("TZ only takes effect where time.tzset() exists")
+    monkeypatch.setitem(os.environ, "TZ", "Asia/Tokyo")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+    set_display_utc(False)
+
+def shown_records(page):
+    """The record in the topic table, and in the records pop-up"""
+
+    return [page.topic_rows(LOG_CACHE)[0][2],
+            *page.record_lines(LOG_CACHE, TOPIC)]
+
+def test_the_recorder_page_shows_local_time(page, tokyo):
+    expected = ("2026-11-05 15:20:00.123 JST" + LOG_TAIL)[:RECORD_WIDTH]
+
+    assert shown_records(page) == [expected, expected]
+
+def test_the_recorder_page_shows_utc_when_asked(page, tokyo):
+    set_display_utc(True)
+    expected = LOG_RECORD[:RECORD_WIDTH]
+
+    assert shown_records(page) == [expected, expected]
 
 # The frame, on a real terminal ------------------------------------------ #
 

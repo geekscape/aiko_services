@@ -1,6 +1,6 @@
 # Playbook E1: UTC log records at the source
 
-**Status:** Waits for the project lead's approval. **Model:** Sonnet 5.6.
+**Status:** Approved, and done on 2026-12-29. **Model:** Sonnet 5.6.
 **Review:** Opus 5.6. **Needs:** E0. Read
 [the common steps](playbook_common.md) first.
 

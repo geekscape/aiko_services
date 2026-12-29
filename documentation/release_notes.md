@@ -8,7 +8,7 @@ audience: [developers, end-users]
 status: operational
 ste: false
 version: "0.8-dev"
-last_updated: 2026-12-18
+last_updated: 2026-12-29
 ---
 
 # Aiko Services release notes
@@ -419,6 +419,12 @@ first item below).  For Python code:
   that imports *aiko_services.main.dashboard* raises *ImportError*.
   *aiko.ServiceFrame* and *aiko.LogUI* still resolve.  The default
   plug-in module is *aiko_services.ide.tui.dashboard.plugins*
+
+* Log records on the MQTT bus have UTC times, for example
+  *2026-12-28T17:35:22.897123+00:00*.  Before, they had local time with no
+  zone.  The console and the Dashboard show local time with its zone, and
+  *aiko_dashboard --utc* shows UTC.  A program that reads the time at the
+  start of a log record must read the new form
 
 ### Testing
 

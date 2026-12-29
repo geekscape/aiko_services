@@ -347,7 +347,7 @@ def test_the_epoch_itself():
     assert utc_iso_since_epoch("1970-01-01T00:00:00.000000+00:00") == 0.0
 
 def test_a_stamp_with_no_microseconds():
-    """utc_iso_to_datetime() branches on the length of the string"""
+    """utc_iso_to_datetime() selects its format by the fraction"""
 
     assert utc_iso_since_epoch("2026-10-23T08:00:00+00:00") > 0
 

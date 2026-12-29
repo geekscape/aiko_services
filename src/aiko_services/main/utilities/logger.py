@@ -16,6 +16,13 @@
 # AIKO_LOG_REPEAT_PERIOD: Period for repeated log messages, default 6 seconds
 # AIKO_LOG_REPEAT_DEPTH:  To be implemented
 #
+# Date and time of a log record
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The time is that of the event.  A record on the MQTT bus is data, and
+# has UTC: "2026-12-28T17:35:22.897123+00:00".  A record on the console is
+# read by a person, and has local time: "2026-12-29 04:35:22.897 AEDT".
+# "display_log_record()" converts the first form to the second
+#
 # Typical usage: Aiko and LoggingHandlerMQTT
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # AIKO_LOG_LEVEL=INFO python                      # MQTT logging (default)
@@ -73,6 +80,9 @@ import time
 from typing import Any
 
 from aiko_services.main.utilities import *
+from aiko_services.main.utilities.utc_iso8601 import (
+    display_time, epoch_to_utc_iso
+)
 
 __all__ = [
     "DEBUG", "get_level_name", "get_logger", "LoggingHandlerMQTT",
@@ -93,10 +103,20 @@ _LEVEL_NAMES = {
     logging.CRITICAL: "CRITICAL"  # 50
 }
 
-_LOG_FORMAT = "%(asctime)s.%(msecs)03d %(levelname) 8s"
+_LOG_FORMAT = "%(asctime)s %(levelname) 8s"
 _LOG_FORMAT_DEBUG = f"{_LOG_FORMAT}s %(module)s.%(funcName)s() %(message)s"
 _LOG_FORMAT_DEFAULT = f"{_LOG_FORMAT} %(name)18s %(message)s"
-_LOG_FORMAT_DATETIME = "%Y-%m-%d_%H:%M:%S"
+
+class _LogFormatter(logging.Formatter):
+    """A log format with the time of the event, in UTC or in local time"""
+
+    def __init__(self, utc):
+        super().__init__(_LOG_FORMAT_DEFAULT)  # _LOG_FORMAT_DEBUG
+        self.utc = utc
+
+    def formatTime(self, record, datefmt=None):
+        stamp = epoch_to_utc_iso(record.created)
+        return stamp if self.utc else display_time(stamp, milliseconds=True)
 
 def get_log_level_name(logger):
     if logger.level in _LEVEL_NAMES:
@@ -119,9 +139,8 @@ def get_logger(name: str, log_level=None, logging_handler=None) -> Any:
     if logging_handler is None:
         logging_handler = logging.StreamHandler()
 
-    format = _LOG_FORMAT_DEFAULT  # _LOG_FORMAT_DEBUG
-    formatter = logging.Formatter(format, datefmt=_LOG_FORMAT_DATETIME)
-    logging_handler.setFormatter(formatter)
+    utc = getattr(logging_handler, "utc_time", False)  # True for the bus
+    logging_handler.setFormatter(_LogFormatter(utc))
     logger = logging.getLogger(name)
     logger.addHandler(logging_handler)
     logger.setLevel(log_level)
@@ -143,12 +162,15 @@ def print_error(*args, **kwargs):
 from aiko_services.main.connection import ConnectionState
 
 class LoggingHandlerMQTT(logging.Handler):
+    utc_time = True  # get_logger(): published records have UTC
+
     def __init__(
         self, aiko, topic, option="all", ring_buffer_size=_RING_BUFFER_SIZE):
 
         super().__init__()
         self.aiko = aiko
         self.console_flag = option == "all"
+        self.console_formatter = _LogFormatter(utc=False)
         self.topic = topic
 
         self.repeated_period = os.environ.get(
@@ -194,7 +216,7 @@ class LoggingHandlerMQTT(logging.Handler):
             payload_out = self.format(record)
             if self.console_flag:
                 try:
-                    print(payload_out)  # TODO: For shell pipes ... flush=True
+                    print(self.console_formatter.format(record))  # TODO: flush
                 except BrokenPipeError:
                     pass
 
