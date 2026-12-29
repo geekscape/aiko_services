@@ -868,6 +868,7 @@ def test_check_changes_nothing(make):
             {A, B, "aikotest/host/3/0/log"}
     reader.list("log", [A])
     reader.list("log", after=record_store_module.BEGINNING)
+    assert reader.flush() is True
     assert reader.close() is True
     assert snapshot() == before
     names = {name for name, _ in report["problems"]}
@@ -953,6 +954,54 @@ def test_a_store_that_was_copied_is_refused_until_root_is_changed(
     store.close()
     os.chdir(store_path)
     assert len(payloads(make(file_size=SIZE).list("log"))) == 60
+
+# T2.6: names from the bus
+
+def all_paths():
+    return sorted(os.path.join(directory, name)
+        for directory, names, file_names in os.walk(".")
+        for name in [*names, *file_names])
+
+def test_no_name_makes_a_file(make, tmp_path):
+    """Sources and keys are data in a line"""
+
+    store = make()
+    store.add("log", A, "text")
+    store.add("history", A, "value", "key")
+    store.flush()
+    before = all_paths()
+    outside = sorted(os.listdir(tmp_path.parent))
+    correct = ["..", "../../x", "/etc/x", "A", "a", "summary", "0", ".root",
+        "x/0/log", "a b", "(a b)", "a:b", "3:abc", "'q'", "é" * 256,
+        "\u2028", "*", "%s"]
+    for name in correct:
+        assert store.add("log", name, f"text {name}") is not None
+        assert store.add("log", name, None) is not None
+        assert store.add("history", name, f"value {name}", name) is not None
+    wrong = ["", "a" * 257, "a:", ":", "a\nb", "a\0b", "a\x7f", "a\x85b",
+        "\ud800", None, 7, b"a"]
+    for name in wrong:
+        with pytest.raises(ValueError):
+            store.add("log", name, "text")
+        with pytest.raises(ValueError):
+            store.add("history", name, "value", "key")
+        if name is not None:
+            with pytest.raises(ValueError):
+                store.add("history", A, "value", name)
+    with pytest.raises(ValueError):
+        store.add("log", A, "\ud800")
+    store.close()
+    assert all_paths() == before
+    assert sorted(os.listdir(tmp_path.parent)) == outside
+    store = make()
+    for name in correct:
+        record, mark = store.list("log", [name])
+        assert (record.source, record.payload) == (name, f"text {name}")
+        assert (mark.source, mark.flag) == (name, "ended")
+        record, = store.list("history", [name])
+        assert (record.key, record.payload) == (name, f"value {name}")
+    assert store.check()["log"]["problems"] == []
+    store.close()
 
 # --------------------------------------------------------------------------- #
 

@@ -37,6 +37,7 @@ import os
 import re
 import time
 import zlib
+from unicodedata import category
 
 from aiko_services.main.context import Interface, context_args
 from aiko_services.main.utilities.parser import generate_symbol, parse
@@ -56,6 +57,7 @@ FILE_SIZE = 8_388_608                # bytes: a file closes before it has more
 # than the lines of one file (149,797, because the smallest line has 56
 # bytes), plus the records that wait, plus the numbers with no record.  Thus
 # a number that was lost, or that a client saw, is never used again
+NAME_SIZE = 256                      # characters of a source or a key
 NUMBER_JUMP = 200_000
 PENDING_LINES = 32_768               # records that wait for flush()
 PENDING_SIZE = FILE_SIZE             # bytes
@@ -252,7 +254,10 @@ class RecordStore(Interface):
         for the kind "history" only.  The record waits for flush().
 
         None is given when the record is not stored: it is larger than a
-        file, or too many records wait because the disk has an error"""
+        file, or too many records wait because the disk has an error.
+
+        "source" and "key" have 1 to 256 characters, with no control
+        character and no colon at the end.  If not, it is a ValueError"""
 
     @abstractmethod
     def list(self, kind, sources=None, count=None, after=None):
@@ -364,6 +369,15 @@ class Host:
     def replace(self, pathname, pathname_new):
         os.replace(pathname, pathname_new)
 
+def _check_name(use, name):
+    """A name from the bus is data in a line, and never a file name"""
+
+    if not isinstance(name, str) or not 1 <= len(name) <= NAME_SIZE or  \
+        name.endswith(":") or  \
+        any(category(character) == "Cc" for character in name):
+        raise ValueError(f"Incorrect {use} of a record: {name!r:.300}")
+    name.encode("utf-8")                       # else a ValueError
+
 class RecordStoreFileImpl(RecordStore):
     """Records in files, which are entries of a Storage"""
 
@@ -404,6 +418,11 @@ class RecordStoreFileImpl(RecordStore):
             raise ValueError('Only a "history" record has a key')
         if kind == "history" and isinstance(payload, bytes):
             raise ValueError('The value of a "history" record must be text')
+        _check_name("source", source)
+        if key is not None:
+            _check_name("key", key)
+        if isinstance(payload, str):
+            payload.encode("utf-8")            # else a ValueError
         return sequence.add(source, payload, key)
 
     def list(self, kind, sources=None, count=None, after=None):
@@ -416,6 +435,8 @@ class RecordStoreFileImpl(RecordStore):
         raise NotImplementedError("RecordStoreFileImpl.redact(): Epic E6")
 
     def flush(self, kind=None):
+        if self._read_only:
+            return True
         sequences = [self._sequence(kind)] if kind  \
             else self._sequences.values()
         return all([sequence.flush() for sequence in sequences])
