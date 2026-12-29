@@ -28,6 +28,7 @@
 
 from abc import abstractmethod
 import base64
+from bisect import bisect_left
 from collections import deque, namedtuple
 import errno
 from datetime import datetime, timezone
@@ -41,7 +42,8 @@ from aiko_services.main.context import Interface, context_args
 from aiko_services.main.utilities.parser import generate_symbol, parse
 
 __all__ = [
-    "FLAG_BINARY", "FLAG_ENDED", "KINDS", "Line", "Record", "RecordStore",
+    "BEGINNING", "FLAG_ABRUPT", "FLAG_ABSENT", "FLAG_BINARY", "FLAG_ENDED",
+    "KINDS", "Line", "Record", "RecordStore",
     "RecordStoreFileImpl", "history_line", "mark_line", "read_line",
     "record_line", "record_store_args", "update_line"
 ]
@@ -61,8 +63,13 @@ NUMBERS_SKIPPED = 16_384             # numbers with no record, for one fault
 
 RETRY_MAXIMUM = 60.0                 # seconds between attempts after an error
 
+BEGINNING = (0, -1)                  # the position before the first record
+
 FLAG_BINARY = "binary"               # the payload is bytes
 FLAG_ENDED = "ended"                 # the process of the source ended here
+FLAG_ABRUPT = "abrupt"               # the store stopped abruptly before this
+FLAG_ABSENT = "absent"               # "payload" is how many records are absent
+MARKS = (FLAG_ENDED, FLAG_ABRUPT, FLAG_ABSENT)
 
 # --------------------------------------------------------------------------- #
 # Record form, section 1, "Lines"
@@ -221,7 +228,10 @@ class Record(namedtuple(
     "Record", "number at source key payload flag position")):
     """What list() gives.  "key" is None for the kind "log".  "flag" is None
     for a usual record.  "position" is None until the record is on the disk:
-    a caller stores it, and does not interpret it"""
+    a caller stores it, and does not interpret it.
+
+    "abrupt" and "absent" are for all sources, so their source is "*".  The
+    number of "absent" is the first absent one"""
 
     __slots__ = ()
 
@@ -251,7 +261,8 @@ class RecordStore(Interface):
         is not counted.  Records that wait for flush() are included.
 
         "after" is the position of a record: the list starts with the record
-        after it, and "count" then selects the oldest ones"""
+        after it, and "count" then selects the oldest ones.  BEGINNING is
+        the position before the first record"""
 
     @abstractmethod
     def update(self, kind, changes):
@@ -274,13 +285,32 @@ class RecordStore(Interface):
 
     @abstractmethod
     def check(self, quick=False):
-        """Examine the store, change nothing, and give a report"""
+        """Examine the store, change nothing, and give a report: for each
+        kind, a dictionary with these names.
 
-def record_store_args(storage, file_size=FILE_SIZE):
+        files, size, lines     how much is stored
+        sources                {SOURCE: (COUNT, FIRST_AT, LAST_AT)}
+        damaged, absent        lines, and numbers with no record
+        repeated, unknown      lines that a reader ignores
+        abrupt                 (NUMBER, AT) of each start after an abrupt stop
+        clock                  (NUMBER, AT) of each record before which the
+                               clock went back
+        problems               (NAME, TEXT) for each problem
+        state, error           "storing" or "fault", and the last error
+        pending, not_stored    records that wait, and that were refused
+
+        "quick" reads the summary and the newest file only.  The first two
+        lines are then complete, and the others are what was found so far"""
+
+def record_store_args(storage, file_size=FILE_SIZE, read_only=False):
     """init_args for composing a RecordStoreFileImpl.  The current directory
-    is the directory of the store, and stays so while the store is open"""
+    is the directory of the store, and stays so while the store is open.
 
-    return {**context_args(), "storage": storage, "file_size": file_size}
+    With "read_only", the store writes nothing, also not an index, and
+    another process can use the store at the same time"""
+
+    return {**context_args(), "storage": storage, "file_size": file_size,
+            "read_only": read_only}
 
 # --------------------------------------------------------------------------- #
 
@@ -337,10 +367,30 @@ class Host:
 class RecordStoreFileImpl(RecordStore):
     """Records in files, which are entries of a Storage"""
 
-    def __init__(self, context, storage, file_size=FILE_SIZE, host=None):
+    def __init__(self, context, storage, file_size=FILE_SIZE,
+        read_only=False, host=None):
+
+        self._read_only = read_only
+        self._check_root()
         host = host if host else Host()
         self._sequences = {
-            kind: _Sequence(kind, storage, file_size, host) for kind in KINDS}
+            kind: _Sequence(kind, storage, file_size, read_only, host)
+            for kind in KINDS}
+
+    def _check_root(self):
+        """Each entry goes through ".root", an absolute link.  Until a person
+        changes it, the entries of a copied store lead to the original"""
+
+        root = os.path.realpath(".root")
+        if not os.path.islink(".root") or root != os.path.realpath("."):
+            raise ValueError(
+                f'"{os.getcwd()}" is not a store, or it was moved or copied: '
+                f'its ".root" leads to "{root}".  To use the store at this '
+                'location, run in this directory: ln -sfn "$PWD" .root')
+
+    def _check_write(self):
+        if self._read_only:
+            raise ValueError("The store is open to read only")
 
     def _sequence(self, kind):
         if kind not in self._sequences:
@@ -348,6 +398,7 @@ class RecordStoreFileImpl(RecordStore):
         return self._sequences[kind]
 
     def add(self, kind, source, payload, key=None):
+        self._check_write()
         sequence = self._sequence(kind)
         if (key is not None) != (kind == "history" and payload is not None):
             raise ValueError('Only a "history" record has a key')
@@ -370,16 +421,20 @@ class RecordStoreFileImpl(RecordStore):
         return all([sequence.flush() for sequence in sequences])
 
     def close(self):
+        if self._read_only:
+            return True
         return all([
             sequence.close() for sequence in self._sequences.values()])
 
     def check(self, quick=False):
-        raise NotImplementedError("RecordStoreFileImpl.check(): T2.5")
+        return {kind: sequence.check(quick)
+                for kind, sequence in self._sequences.items()}
 
 # --------------------------------------------------------------------------- #
 
 class _Contents:
-    """What one file has: its lines, numbers, times and sources"""
+    """What one file has: its lines, numbers, times and sources.  The index
+    of a file has the offsets too, and its line in the summary does not"""
 
     def __init__(self, file):
         self.file = file
@@ -388,32 +443,130 @@ class _Contents:
         self.first = self.last = None            # numbers
         self.first_at = self.last_at = None      # the smallest, the largest
         self.sources = {}            # source: [COUNT, FIRST_AT, LAST_AT]
+        self.offsets = {}            # source: offsets.  None: all others
         self.damaged = 0
+        self.absent = 0              # numbers with no line, inside the file
+        self.repeated = 0
+        self.starts = {}             # NUMBER: AT of each abrupt mark
         self.is_stop = False         # the last line is a "stop" mark
 
     def add(self, line, size):
         """The next line of the file.  It is None if it is damaged"""
 
+        offset = self.size
         self.size += size
         self.is_stop = False
         if line is None:
             self.damaged += 1
             return
         self.lines += 1
+        is_mark = line.word == "mark" and line.values is not None
+        is_abrupt = is_mark and line.values[0] == "abrupt"
+        if is_abrupt:
+            self.starts[line.number] = line.at
         if line.number is not None:
-            if self.first is None:
-                self.first = self.last = line.number
-            self.last = max(self.last, line.number)
+            self._add_number(line.number, is_abrupt)
         if line.at is not None:
             self.first_at = min(self.first_at or line.at, line.at)
             self.last_at = max(self.last_at or line.at, line.at)
-        self.is_stop = line.word == "mark" and line.values == ["stop"]
+        self.is_stop = is_mark and line.values[0] == "stop"
         source = _source_of(line)
+        self.offsets.setdefault(source, []).append(offset)
         if source is not None:
             entry = self.sources.setdefault(source, [0, line.at, line.at])
             entry[0] += 1
             entry[1] = min(entry[1], line.at)
             entry[2] = max(entry[2], line.at)
+
+    def _add_number(self, number, is_abrupt):
+        if self.first is None:
+            self.first = self.last = number
+        elif number <= self.last:
+            self.repeated += 1
+        else:
+            absent = number - self.last - 1
+            if is_abrupt:                      # the mark goes over these
+                absent = max(0, absent - NUMBER_JUMP)
+            self.absent += absent
+            self.last = number
+
+    def is_complete(self):
+        """Each number from the first to the last has a line"""
+
+        return self.last - self.first + 1 == self.lines
+
+    def summary(self):
+        """The same, with no offsets"""
+
+        result = _Contents(self.file)
+        result.__dict__.update(self.__dict__, offsets={})
+        return result
+
+# Record form, section 2.2, "Index"
+
+_RE_INDEX = re.compile(
+    r"\(index (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) ", re.ASCII)
+_RE_INDEX_SOURCE = re.compile(
+    rf"\(source ([A-Za-z_][^\s()]*) (\d+) ({_AT}) ({_AT}) \(([0-9 ]+)\) ",
+    re.ASCII)
+
+def _index_lines(contents):
+    lines = [_close_line(
+        f"(index {contents.file} {contents.size} {contents.lines} "
+        f"{contents.first} {contents.last} {len(contents.sources)} "
+        f"{contents.absent + contents.damaged}")]
+    for source, (count, first_at, last_at) in contents.sources.items():
+        offsets = " ".join(map(str, contents.offsets[source]))
+        lines.append(_close_line(
+            f"(source {generate_symbol(source)} {count} {first_at} {last_at} "
+            f"({offsets})"))
+    offsets = contents.offsets.get(None, [])
+    lines.append(_close_line(
+        f"(other {len(offsets)} ({' '.join(map(str, offsets))})"))
+    return b"".join(lines)
+
+def _read_index(pieces):
+    """_Contents, or None if the index is not correct.  It has no times and
+    no abrupt marks for the lines with no source"""
+
+    texts = [_read_text(piece[:-1]) if piece.endswith(b"\n") else None
+             for piece in pieces]
+    if len(texts) < 2 or None in texts:
+        return None
+    match = _RE_INDEX.fullmatch(texts[0])
+    if not match:
+        return None
+    file, size, lines, first, last, sources, absent =  \
+        map(int, match.groups())
+    contents = _Contents(file)
+    contents.size, contents.lines, contents.absent = size, lines, absent
+    contents.first, contents.last = first, last
+    try:
+        for text in texts[1:-1]:
+            match = _RE_INDEX_SOURCE.fullmatch(text)
+            if match:
+                source, count, first_at, last_at, offsets = match.groups()
+                offsets = offsets.split(" ")
+            else:
+                _, values = parse(f"{text})", dictionaries_flag=False)
+                source, count, first_at, last_at, offsets = values
+            contents.sources[source] = [int(count), first_at, last_at]
+            contents.offsets[source] = list(map(int, offsets))
+        word, (count, offsets) = parse(
+            f"{texts[-1]})", dictionaries_flag=False)
+        contents.offsets[None] = list(map(int, offsets))
+    except (RecursionError, TypeError, ValueError):
+        return None
+    counts = [entry[0] for entry in contents.sources.values()]
+    is_correct = word == "other" and len(contents.sources) == sources and  \
+        [*counts, int(count)] ==  \
+            [len(offsets) for offsets in contents.offsets.values()] and  \
+        sum(counts) + int(count) == lines
+    if absent == 0:                  # each number has a line, or a jump
+        is_correct &= (last - first + 1 - lines) % NUMBER_JUMP == 0
+    return contents if is_correct else None
+
+# Record form, section 2.3, "Summary"
 
 _RE_FILE = re.compile(
     rf"\(file (\d+) (\d+) (\d+) (\d+) (\d+) ({_AT}) ({_AT}) \((.*)\) ",
@@ -466,10 +619,11 @@ class _Sequence:
     A record waits in "_pending" until flush().  A file gets lines only at
     its end, and only while each write and flush of it succeeds"""
 
-    def __init__(self, kind, storage, file_size, host):
+    def __init__(self, kind, storage, file_size, read_only, host):
         self._kind = kind
         self._storage = storage
         self._file_size = file_size
+        self._read_only = read_only
         self._host = host
         self._root = os.path.realpath(os.getcwd())
         self._directory = os.path.join(self._root, kind)
@@ -484,7 +638,12 @@ class _Sequence:
         self._highest = -1           # a new file gets the next number
         self._closed = {}            # file: _Contents, as in the summary
         self._starts = {}            # NUMBER: AT of each abrupt start
+        self._starts_sorted = []
         self._summary_ok = False     # the summary on the disk is complete
+        self._summary_id = None      # what _load() read, for "read_only"
+        self._changes = {}           # NUMBER: the line of an update or redact
+        self._changes_ok = False     # "changes" on the disk is complete
+        self._found = {}             # file: (damaged, absent) lines
         self._active = None          # _Contents of the file in use
         self._file = None            # its file descriptor
         self._failed = {}            # file: size that is on the disk
@@ -496,7 +655,8 @@ class _Sequence:
     # disk.  If not, a kill after a normal stop looks like a normal stop, and
     # the next process gives the same number to a different record
         self._exposed = False
-        self._start()
+        if not read_only:
+            self._start()
 
 # Start and stop: record form, section 3
 
@@ -509,6 +669,9 @@ class _Sequence:
             self._active = self._contents_of(last)
             if self._active.last is not None:
                 numbers.append(self._active.last)
+        numbers += self._changes
+        numbers += [_target_of(_read_piece(piece))
+                    for piece in self._changes.values()]
         in_use = self._active is not None and last == self._highest
 
         is_new = self._highest in (-1, 0) and not numbers and  \
@@ -516,6 +679,7 @@ class _Sequence:
              or in_use and self._active.damaged == 0)
         if is_new:
             self._summary_ok = self._has("summary")
+            self._changes_ok = self._has("changes")
         largest = max(numbers, default=-1)
         self._next_number = largest + 1
         if is_new or in_use and self._active.is_stop and  \
@@ -587,40 +751,77 @@ class _Sequence:
         files = [int(name) for name in names if _RE_NUMBER.fullmatch(name)]
         self._files = sorted(
             file for file in files if os.path.isfile(self._path(file)))
-        self._load_summary()
+        ids = [self._id_of(name) for name in ("summary", "changes")]
+        if self._summary_id != ids:            # "read_only" loads often
+            self._summary_id = ids
+            self._load_changes()
+            self._load_summary()
+        self._complete_summary()
         self._highest = max([-1, *files, *self._closed])
 
+    def _id_of(self, name):
+        try:
+            status = os.stat(self._path(name))
+            return status.st_ino, status.st_size, status.st_mtime_ns
+        except OSError:
+            return None
+
     def _load_summary(self):
+        self._closed = {}
+        self._starts = {}
         self._summary_ok = os.path.isfile(self._path("summary"))
-        for line in self._pieces("summary"):
-            entry = _read_summary_line(line[:-1])  \
-                if line.endswith(b"\n") else None
+        for piece in self._pieces("summary"):
+            entry = _read_summary_line(piece[:-1])  \
+                if piece.endswith(b"\n") else None
             if entry is None:
                 self._summary_ok = False
             elif isinstance(entry, _Contents):
                 self._closed[entry.file] = entry
             else:
                 self._starts[entry[0]] = entry[1]
-        complete = self._summary_ok
-        for file in self._files if not complete else self._files[:-1]:
-            contents = self._closed.get(file)
-            if contents and contents.size == self._size_of(file):
-                continue
-            if file != self._files[-1]:
-                self._add_closed(self._contents_of(file))
-        if not complete:
+        if not self._summary_ok:
             for file in self._files:
-                for _, line in self._scan(file):
-                    if line and line.word == "mark" and  \
-                        line.values == ["abrupt"]:
-                        self._starts[line.number] = line.at
+                self._starts.update(self._index_of(file).starts)
+
+    def _complete_summary(self):
+        """Each file but the last one is closed, so it is in the summary"""
+
+        for file in self._files[:-1]:
+            contents = self._closed.get(file)
+            if not contents or contents.size != self._size_of(file):
+                self._closed.pop(file, None)
+                self._add_closed(self._index_of(file))
+
+    def _load_changes(self):
+        """Older files cannot have a change that "changes" does not have,
+        because it is flushed before a file closes.  The last one can"""
+
+        self._changes = {}
+        self._changes_ok = os.path.isfile(self._path("changes"))
+        for piece in self._pieces("changes"):
+            line = read_line(piece[:-1]) if piece.endswith(b"\n") else None
+            if line is None:
+                self._changes_ok = False
+            elif line.number is not None:
+                self._changes[line.number] = piece
+        for file in self._files[-1:] if self._changes_ok else self._files:
+            for piece in self._changes_in(file):
+                number = read_line(piece[:-1]).number
+                if number not in self._changes:
+                    self._changes[number] = piece
+                    self._changes_ok = False
+
+    def _changes_in(self, file):
+        offsets = self._index_of(file).offsets.get(None, [])
+        return [piece for _, piece in self._pieces_at(file, offsets)
+                if _target_of(read_line(piece[:-1])) >= 0]
 
     def _add_closed(self, contents):
         """Put a file in the summary.  One with no correct line has no
         number, so it has no line there"""
 
         if contents.first is not None and contents.first_at is not None:
-            self._closed[contents.file] = contents
+            self._closed[contents.file] = contents.summary()
             self._summary_ok = False
 
     def _size_of(self, file):
@@ -629,34 +830,83 @@ class _Sequence:
         except OSError:
             return -1
 
-    def _pieces(self, name):
-        """The lines of a file, as bytes.  Only the byte 0a ends a line.  A
-        file that is absent, or that cannot be read, has no lines"""
+    def _pieces(self, name, start=0):
+        """The lines of a file, as bytes.  Only the byte 0a ends a line.  If
+        the disk gives an error, the last piece is empty, and not a line"""
 
         try:
             with open(self._path(name), "rb") as file:
-                data = file.read()
+                file.seek(start)
+                yield from file
+        except FileNotFoundError:
+            return
         except OSError:
+            yield b""
+
+    def _pieces_at(self, name, offsets):
+        """(OFFSET, the line there) for each offset"""
+
+        if not offsets:
             return []
-        pieces = [piece + b"\n" for piece in data.split(b"\n")]
-        pieces[-1] = pieces[-1][:-1]
-        return pieces if pieces[-1] else pieces[:-1]
-
-    def _scan(self, file):
-        """(OFFSET, Line) for each line of a file.  A damaged one is None"""
-
-        offset = 0
-        for piece in self._pieces(file):
-            yield offset, read_line(piece[:-1])  \
-                if piece.endswith(b"\n") else None
-            offset += len(piece)
+        try:
+            with open(self._path(name), "rb") as file:
+                result = []
+                for offset in offsets:
+                    file.seek(offset)
+                    result.append((offset, file.readline()))
+                return result
+        except OSError:
+            return [(offset, b"") for offset in offsets]
 
     def _contents_of(self, file):
+        """Read the complete file"""
+
         contents = _Contents(file)
         for piece in self._pieces(file):
-            contents.add(read_line(piece[:-1])
-                if piece.endswith(b"\n") else None, len(piece))
+            contents.add(_read_piece(piece), len(piece))
+        self._found[file] = (contents.damaged, contents.absent)
         return contents
+
+    def _index_of(self, file):
+        """_Contents with offsets.  If the index is absent or not correct,
+        make it again from the file"""
+
+        contents = self._load_index(file)
+        if contents is None:
+            contents = self._contents_of(file)
+            if file in self._closed or file in self._files[:-1]:
+                self._save_index(contents)
+        return contents
+
+    def _load_index(self, file):
+        contents = _read_index(list(self._pieces(f"{file}.index")))
+        if contents is None or contents.file != file or  \
+            contents.size != self._size_of(file):
+            return None
+        for entry in contents.sources.values():
+            contents.first_at = min(contents.first_at or entry[1], entry[1])
+            contents.last_at = max(contents.last_at or entry[2], entry[2])
+        for _, piece in self._pieces_at(file, contents.offsets[None]):
+            line = _read_piece(piece)
+            if line is None or _source_of(line) is not None:
+                return None
+            if line.at is not None:
+                contents.first_at = min(contents.first_at or line.at, line.at)
+                contents.last_at = max(contents.last_at or line.at, line.at)
+            if line.word == "mark" and line.values == ["abrupt"]:
+                contents.starts[line.number] = line.at
+        return contents
+
+    def _save_index(self, contents):
+        """An index makes a read faster, and nothing else.  After an error,
+        the next read makes it again"""
+
+        if self._read_only or contents.first is None:
+            return
+        try:
+            self._replace(f"{contents.file}.index", _index_lines(contents))
+        except OSError:
+            pass
 
     def _create(self, name):
         """Make an entry, and flush the file, its link and the directories
@@ -746,13 +996,14 @@ class _Sequence:
         numbers.  The first write is then one record, so that a disk that
         always fails gets few bytes"""
 
-        if not self._pending and self._summary_ok:
+        if not self._pending and self._summary_ok and self._changes_ok:
             return True
         if self._error and self._host.monotonic() < self._retry_at:
             return False
         try:
             if self._highest == -1:
                 self._new_file()
+            self._save_changes()
             self._save_summary()
             while self._pending:
                 self._write(1 if self._error else PENDING_LINES)
@@ -828,11 +1079,18 @@ class _Sequence:
         os.close(self._file)
         self._file = None
         contents, self._active = self._active, None
+        self._save_index(contents)
         was_ok = self._summary_ok
         self._add_closed(contents)
-        if was_ok and self._closed.get(contents.file) is contents:
+        if was_ok and not self._summary_ok:
             self._append_to("summary", _file_line(contents))
             self._summary_ok = True
+
+    def _save_changes(self):
+        if not self._changes_ok:
+            self._replace("changes", b"".join(
+                piece for _, piece in sorted(self._changes.items())))
+            self._changes_ok = True
 
     def _save_summary(self):
         if self._summary_ok:
@@ -847,33 +1105,335 @@ class _Sequence:
 # Read
 
     def list(self, sources, count, after):
-        wanted = None if sources is None else set(sources)
-        records = {}
-        for position, line in self._lines():
-            if after is not None and position and position <= tuple(after):
-                continue
-            if line and line.values is not None and  \
-                line.number not in records:
-                record = self._record(line, position)
-                if record and (wanted is None or record.source in wanted):
-                    records[line.number] = record
+        if self._read_only:
+            self._load()
+        if count is not None and count < 1:
+            return []
+        view = _View(None if sources is None else set(sources), count)
+        if self._exposed:
+            for line, _ in self._pending:
+                view.add(line, None)
+        if after is None:
+            self._list_newest(view)
+        else:
+            self._list_after(view, *after)
+        records = view.records
+        for first, last, at in view.gaps(self._starts):
+            if not isinstance(at, str):        # the first correct line in it
+                at = next((line.at for _, line in self._lines_of(at)
+                           if line and line.number is not None), None)
+            records[first] = Record(first, at, "*", None, last - first + 1,
+                FLAG_ABSENT, None)
         records = [records[number] for number in sorted(records)]
+        if self._kind == "history":
+            records = [record._replace(key="*") if record.source == "*"
+                       else record for record in records]
         return _newest(records, count) if after is None  \
             else _oldest(records, count)
 
-    def _lines(self):
+    def _list_newest(self, view):
+        """From the newest file back, until there are enough records.  After
+        an error, two files can have the same numbers.  Then read both"""
+
+        for file in reversed(self._files):
+            contents = self._closed.get(file)
+            if view.is_enough() and contents and  \
+                contents.last < view.first_number():
+                return
+            self._read_file(view, file, contents)
+        if not view.is_part:
+            view.low = 0
+
+    def _list_after(self, view, file_after, offset):
+        view.low = 0 if (file_after, offset) == BEGINNING else None
         for file in self._files:
-            size = self._failed.get(file)
-            for offset, line in self._scan(file):
-                if size is None or offset < size:
-                    yield (file, offset), line
-        if self._exposed:
-            for line, _ in self._pending:
-                yield None, line
+            if file < file_after:
+                continue
+            contents = self._closed.get(file)
+            if view.is_enough() and contents and  \
+                contents.first > view.last_number():
+                return
+            if file == file_after and offset >= 0:
+                self._read_after(view, file, offset)
+            else:
+                self._read_file(view, file, contents, is_newest=False)
+
+    def _read_after(self, view, file, offset):
+        pieces = self._pieces(file, offset)
+        piece = next(pieces, b"")
+        line = _read_piece(piece)
+        if line is None or line.number is None:  # it is damaged now
+            numbers = [line.number for position, line in self._lines_of(file)
+                       if position < offset and line and
+                       line.number is not None]
+            view.start_after(max(numbers, default=-1))
+        else:
+            view.start_after(line.number)
+        self._read_forward(view, file, pieces, offset + len(piece))
+
+    def _lines_of(self, file):
+        offset = 0
+        for piece in self._pieces(file):
+            yield offset, _read_piece(piece)
+            offset += len(piece)
+
+    def _read_file(self, view, file, contents, is_newest=True):
+        if view.sources is not None:
+            if contents and contents.is_complete() and  \
+                view.sources.isdisjoint(contents.sources) and  \
+                not self._has_start(contents):
+                view.cover(contents.first, contents.last, file)
+                return
+            index = None
+            if contents:
+                index = self._index_of(file)
+            elif self._active and self._active.file == file:
+                index = self._active
+            if index and self._read_with_index(view, file, index, is_newest):
+                return
+        if is_newest:
+            self._read_back(view, file)
+        else:
+            self._read_forward(view, file, self._pieces(file), 0)
+
+    def _has_start(self, contents):
+        """An abrupt mark is for all sources"""
+
+        if len(self._starts_sorted) != len(self._starts):
+            self._starts_sorted = sorted(self._starts)
+        index = bisect_left(self._starts_sorted, contents.first)
+        return index < len(self._starts_sorted) and  \
+            self._starts_sorted[index] <= contents.last
+
+    def _read_with_index(self, view, file, index, is_newest):
+        """Read only the lines of the sources, and the marks.  False if the
+        complete file is necessary: records are absent, or the index is not
+        correct"""
+
+        if index.first is None or index.absent or index.damaged:
+            return False
+        offsets = sorted(offset for source in view.sources
+            for offset in index.offsets.get(source, ()))
+        need = view.need() if is_newest else None
+        while need is not None and need < len(offsets):
+            if not self._read_offsets(view, file, index, offsets[-need:]):
+                return False
+            if view.is_enough():
+                view.is_part = True
+                return True
+            need *= 2                          # some of them were marks
+        return self._read_offsets(view, file, index, offsets, is_all=True)
+
+    def _read_offsets(self, view, file, index, offsets, is_all=False):
+        others = index.offsets.get(None, [])
+        if not is_all:
+            others = [offset for offset in others if offset > offsets[0]]
+        lines = []
+        for offset, piece in self._pieces_at(file, sorted(offsets + others)):
+            line = _read_piece(piece)
+            if line is None or _source_of(line) not in (None, *view.sources):
+                if index is not self._active:  # make both again
+                    contents = self._contents_of(file)
+                    self._save_index(contents)
+                    self._add_closed(contents)
+                return False
+            lines.append((offset, line))
+        first = index.first if is_all else lines[0][1].number
+        view.cover(first, index.last, file)
+        for offset, line in lines:
+            self._view_add(view, line, file, offset)
+        return True
+
+    def _read_back(self, view, file):
+        pieces = []
+        offset = 0
+        for piece in self._pieces(file):
+            pieces.append((offset, piece))
+            offset += len(piece)
+        for offset, piece in reversed(pieces):
+            if view.is_enough():
+                view.is_part = True
+                return
+            self._view_add(view, _read_piece(piece), file, offset, True)
+
+    def _read_forward(self, view, file, pieces, offset):
+        for piece in pieces:
+            if view.is_enough():
+                return
+            self._view_add(view, _read_piece(piece), file, offset, True)
+            offset += len(piece)
+
+    def _view_add(self, view, line, file, offset, is_covered=False):
+        """After an error, only the first part of a file is on the disk"""
+
+        if line and line.number is not None:
+            if offset < self._failed.get(file, offset + 1):
+                view.add(line, (file, offset))
+            elif is_covered:
+                view.cover(line.number, line.number, line.at)
+
+# Examine
+
+    def check(self, quick):
+        if self._read_only:
+            self._load()
+        report = {name: 0 for name in ("files", "size", "lines", "damaged",
+            "absent", "repeated", "unknown", "pending", "not_stored")}
+        report.update(sources={}, abrupt=sorted(self._starts.items()),
+            clock=[], problems=[], error=None, state="storing")
+        report.update(files=len(self._files), pending=len(self._pending),
+            not_stored=self._not_stored)
+        if self._error:
+            report.update(state="fault", error=str(self._error))
+        found = dict(self._found)
+        for file in self._files:
+            contents = self._closed.get(file)
+            if not quick:
+                contents = self._check_file(file, report)
+            elif contents is None:
+                contents = self._active  \
+                    if self._active and self._active.file == file  \
+                    else self._contents_of(file)
+            _add_to_report(report, contents)
+        if quick:
+            report["damaged"] = sum(count for count, _ in found.values())
+            report["absent"] = sum(count for _, count in found.values())
+        else:
+            self._check_names(report)
+            gaps = _View(set(), None)
+            for file in self._files:
+                for _, line in self._lines_of(file):
+                    if line and line.number is not None:
+                        gaps.cover(line.number, line.number, line.at)
+            gaps.low = 0
+            report["absent"] = sum(last - first + 1
+                for first, last, _ in gaps.gaps(self._starts))
+        return report
+
+    def _check_file(self, file, report):
+        contents = _Contents(file)
+        problems = report["problems"]
+        previous = None
+        piece = b"\n"
+        for piece in self._pieces(file):
+            line = _read_piece(piece)
+            contents.add(line, len(piece))
+            if line is None:
+                continue
+            report["unknown"] += line.values is None
+            if line.at is not None:
+                if previous is not None and line.at < previous:
+                    report["clock"].append((line.number, line.at))
+                previous = line.at
+            if _target_of(line) >= 0 and line.number not in self._changes:
+                problems.append(("changes", f"{file}: a change is absent"))
+        report["damaged"] += contents.damaged
+        report["repeated"] += contents.repeated
+        if contents.damaged:
+            problems.append((str(file), f"damaged lines: {contents.damaged}"))
+        if not piece.endswith(b"\n"):
+            problems.append((str(file), "the last line is not complete"))
+        if contents.size > self._file_size:
+            problems.append((str(file), f"too large: {contents.size} bytes"))
+        if contents.first is None:
+            if file != self._files[-1]:
+                problems.append((str(file), "no correct line"))
+        elif file != self._files[-1]:
+            if b"".join(self._pieces(f"{file}.index")) !=  \
+                _index_lines(contents):
+                problems.append(
+                    (f"{file}.index", "absent, or not correct"))
+            if self._closed.get(file) is None or  \
+                _file_line(self._closed[file]) != _file_line(contents):
+                problems.append(
+                    ("summary", f"file {file} is absent, or not correct"))
+        return contents
+
+    def _check_names(self, report):
+        """A file that was made and is not there now"""
+
+        for file in sorted(set(range(self._highest + 1)) - set(self._files)):
+            report["problems"].append((str(file), "the file is absent"))
+        for name, is_correct in (
+            ("summary", self._summary_ok), ("changes", self._changes_ok)):
+            if not is_correct:
+                report["problems"].append(
+                    (name, "absent, or not correct"))
+
+def _add_to_report(report, contents):
+    report["size"] += contents.size
+    report["lines"] += contents.lines
+    for source, (count, first_at, last_at) in contents.sources.items():
+        entry = report["sources"].get(source, (0, first_at, last_at))
+        report["sources"][source] = (entry[0] + count,
+            min(entry[1], first_at), max(entry[2], last_at))
+
+def _read_piece(piece):
+    return read_line(piece[:-1]) if piece.endswith(b"\n") else None
+
+def _target_of(line):
+    """The number that an update line or a redact mark changes, or -1"""
+
+    if line and line.values:
+        if line.word == "update":
+            return line.values[0]
+        if line.word == "mark" and line.values[0] == "redact":
+            return line.values[1]
+    return -1
+
+# --------------------------------------------------------------------------- #
+
+class _View:
+    """The records that list() selects, by number, and which numbers have a
+    line.  Two files can have the same number after an error.  The record is
+    the same, and the one in the first file is given"""
+
+    def __init__(self, sources, count):
+        self.sources = sources       # None: all
+        self.count = count           # None: all
+        self.low = None              # the first number that must have a line
+        self.is_part = False         # the oldest file is not read completely
+        self.records = {}
+        self._usual = set()          # the numbers of records, with no marks
+        self._ranges = []            # (first, last, AT or file)
+        self._after = -1             # ignore this number, and those before it
+
+    def start_after(self, number):
+        self._after = number
+        self.low = number + 1
+
+    def cover(self, first, last, at):
+        """These numbers have a line.  "at" is the time of the first one, or
+        the file that starts with it"""
+
+        ranges = self._ranges
+        if ranges and first == ranges[-1][1] + 1:      # reads go forward
+            ranges[-1] = (ranges[-1][0], last, ranges[-1][2])
+        elif ranges and last == ranges[-1][0] - 1:     # or back
+            ranges[-1] = (first, ranges[-1][1], at)
+        else:
+            ranges.append((first, last, at))
+
+    def add(self, line, position):
+        self.cover(line.number, line.number, line.at)
+        record = self._record(line, position)
+        if record and line.number > self._after:
+            old = self.records.get(line.number)
+            if old is None or old.position is None or  \
+                position is not None and position < old.position:
+                self.records[line.number] = record
+            if record.flag not in MARKS:
+                self._usual.add(line.number)
 
     def _record(self, line, position):
+        if line.values is None:
+            return None
+        if line.word == "mark" and line.values[0] == "abrupt":
+            return Record(line.number, line.at, "*", None, None,
+                FLAG_ABRUPT, position)
         source = _source_of(line)
-        if source is None:
+        if source is None or  \
+            self.sources is not None and source not in self.sources:
             return None
         if line.word == "mark":
             return Record(line.number, line.at, source, None, None,
@@ -883,8 +1443,46 @@ class _Sequence:
         return Record(line.number, line.at, source, key, line.values[-1],
             flag, position)
 
-def _is_mark(record):
-    return record.flag == FLAG_ENDED
+    def need(self):
+        return None if self.count is None  \
+            else max(0, self.count - len(self._usual))
+
+    def is_enough(self):
+        return self.count is not None and len(self._usual) >= self.count
+
+    def first_number(self):
+        return min(first for first, _, _ in self._ranges)
+
+    def last_number(self):
+        return max(last for _, last, _ in self._ranges)
+
+    def gaps(self, starts):
+        """(FIRST, LAST, at) for the numbers that have no line.  "at" is for
+        the line after them, as in cover().  An abrupt start goes over
+        NUMBER_JUMP numbers, which were never records"""
+
+        result = []
+        expected = self.low
+        for first, last, at in sorted(self._ranges, key=lambda r: r[:2]):
+            if expected is not None and first > expected:
+                gaps = [(expected, first - 1)]
+                for number in starts:
+                    gaps = _without(gaps, number - NUMBER_JUMP, number - 1)
+                result += [(*gap, at) for gap in gaps]
+            expected = max(expected or 0, last + 1)
+        return result
+
+def _without(gaps, low, high):
+    result = []
+    for first, last in gaps:
+        if last < low or first > high:
+            result.append((first, last))
+            continue
+        if first < low:
+            result.append((first, low - 1))
+        if last > high:
+            result.append((high + 1, last))
+    return result
 
 def _oldest(records, count):
     """The oldest "count" records, and the marks before the last of them"""
@@ -892,7 +1490,7 @@ def _oldest(records, count):
     if count is None:
         return records
     for index, record in enumerate(records):
-        if not _is_mark(record):
+        if record.flag not in MARKS:
             count -= 1
             if count == 0:
                 return records[:index + 1]
@@ -904,7 +1502,7 @@ def _newest(records, count):
     if count is None:
         return records
     for index in range(len(records) - 1, -1, -1):
-        if not _is_mark(records[index]):
+        if records[index].flag not in MARKS:
             count -= 1
             if count == 0:
                 return records[index:]
