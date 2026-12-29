@@ -7,6 +7,7 @@
 # Each store is in a temporary directory.  No MQTT server.
 
 import errno
+import functools
 import inspect
 import os
 import random
@@ -25,13 +26,17 @@ from aiko_services.main.storage import Storage, StorageFileImpl
 A = "aikotest/host/1/0/log"
 B = "aikotest/host/2/0/log"
 
-@pytest.fixture(scope="module")
-def storage():
-    """One Actor for all tests: its functions use the current directory, and
-    two Actors with one name cannot be in one process"""
+@functools.cache
+def create_storage():
+    """One Actor for the process: its functions use the current directory,
+    and two Actors with one name cannot be in one process"""
 
     return StorageFileImpl.create_storage(
         "test_record_store", register_service=False)
+
+@pytest.fixture
+def storage():
+    return create_storage()
 
 class FlushIsFast(record_store_module.Host):
     """No test here depends on the disk after the process ends"""

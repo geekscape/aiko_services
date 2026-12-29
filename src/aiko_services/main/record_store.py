@@ -65,6 +65,8 @@ NUMBERS_SKIPPED = 16_384             # numbers with no record, for one fault
 
 RETRY_MAXIMUM = 60.0                 # seconds between attempts after an error
 
+STORAGE_PATHS = "_hyperspace_/tracked_paths"         # a file of Storage
+
 BEGINNING = (0, -1)                  # the position before the first record
 
 FLAG_BINARY = "binary"               # the payload is bytes
@@ -682,6 +684,11 @@ class _Sequence:
 # Start and stop: record form, section 3
 
     def _start(self):
+        if self._has("") and not self._is_category_correct():
+            try:
+                self._create_category()        # or no entry in it opens
+            except OSError as error:
+                self._set_fault(error)
         self._load()
         last = self._files[-1] if self._files else None
         numbers = [contents.last for contents in self._closed.values()]
@@ -699,8 +706,8 @@ class _Sequence:
             (self._highest == -1 and not self._has("summary")
              or in_use and self._active.damaged == 0)
         if is_new:
-            self._summary_ok = self._has("summary")
-            self._changes_ok = self._has("changes")
+            self._summary_ok = os.path.isfile(self._path("summary"))
+            self._changes_ok = os.path.isfile(self._path("changes"))
         largest = max(numbers, default=-1)
         self._next_number = largest + 1
         if is_new or in_use and self._active.is_stop and  \
@@ -936,17 +943,47 @@ class _Sequence:
         if os.path.realpath(os.getcwd()) != self._root:
             raise OSError(errno.EINVAL,
                 "The current directory is not the store", self._root)
-        if not self._has(""):
-            self._storage.create(self._kind)
-            path = self._path("")
-            self._host.flush_paths([*self._above(path), path])
-        self._storage.add(f"{self._kind}/{name}")
+        if not self._is_category_correct():
+            self._create_category()
+        self._use_storage(self._storage.add, f"{self._kind}/{name}")
         path = self._path(name)
         if not os.path.isfile(path):           # Storage gives no error
             raise OSError(errno.EIO, "Storage made no file", path)
         os.chmod(path, 0o600)
         self._host.flush_paths(
             [self._path(""), *self._above(path), path])
+
+    def _is_category_correct(self):
+        return os.path.isdir(self._kind) and  \
+            os.path.realpath(f"{self._kind}/.root") == self._root
+
+    def _create_category(self):
+        """After a power failure in the first start, the link can be on the
+        disk, and not its directory or the ".root" in it.  Storage then
+        gives an error for each entry.  Make the part that is absent"""
+
+        if not os.path.lexists(self._kind):
+            self._use_storage(self._storage.create, self._kind)
+        path = self._path("")
+        os.makedirs(path, exist_ok=True)
+        link = os.path.join(path, ".root")
+        if not os.path.lexists(link):
+            os.symlink(os.path.relpath(
+                os.path.join(self._root, ".root"), path), link)
+        self._host.flush_paths([path, *self._above(path), path])
+
+    def _use_storage(self, function, name):
+        """Storage reads its list of paths each time, and a damaged list is
+        an error for each new entry.  It uses the list only to select a path
+        that is not in use, and examines the path too.  So put a damaged list
+        aside, and Storage starts a new one"""
+
+        try:
+            function(name)
+        except UnicodeDecodeError:
+            path = os.path.join(self._root, STORAGE_PATHS)
+            os.replace(path, f"{path}.damaged")
+            function(name)
 
     def _above(self, path):
         directories = []
@@ -959,7 +996,7 @@ class _Sequence:
         """Write a complete file next to the real one, then change its name.
         A rename to the entry replaces the link of Storage"""
 
-        if not self._has(name):
+        if not self._has(name) or not self._is_category_correct():
             self._create(name)
         path = self._path(name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
