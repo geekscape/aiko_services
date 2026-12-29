@@ -39,6 +39,6 @@ from .system import (
 
 from .utc_iso8601 import (
    datetime_epoch, datetime_now_utc_iso, epoch_to_utc_iso,
-   display_time, local_iso_now, utc_iso_since_epoch,
+   display_log_record, display_time, local_iso_now, utc_iso_since_epoch,
    utc_iso_to_datetime, utc_iso_to_local
 )

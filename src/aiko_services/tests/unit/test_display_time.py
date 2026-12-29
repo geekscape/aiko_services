@@ -23,7 +23,7 @@ import time
 
 import pytest
 
-from aiko_services.main.utilities import display_time
+from aiko_services.main.utilities import display_log_record, display_time
 
 TOKYO = "Asia/Tokyo"                   # JST, +09:00, and no daylight saving
 PLUS_TEN = "Etc/GMT-10"                # names itself "+10", not a word
@@ -124,5 +124,63 @@ def test_a_date_time_that_cannot_be_parsed_is_returned_unchanged(zone):
     zone(TOKYO)
 
     assert display_time("2026-13-45T06:20:00Z") == "2026-13-45T06:20:00Z"
+
+# Milliseconds, which a log record needs ---------------------------------- #
+
+def test_milliseconds(zone):
+    """Truncated, not rounded"""
+
+    zone(TOKYO)
+
+    assert display_time("2026-11-05T06:20:00.123987Z", milliseconds=True) == \
+        "2026-11-05 15:20:00.123 JST"
+    assert display_time(
+        "2026-11-05T06:20:59.999999+00:00", milliseconds=True) == \
+        "2026-11-05 15:20:59.999 JST"
+    assert display_time("2026-11-05T06:20:00Z", milliseconds=True) == \
+        "2026-11-05 15:20:00.000 JST"
+    assert display_time(
+        "2026-11-05T06:20:00.123Z", utc=True, milliseconds=True) == \
+        "2026-11-05T06:20:00.123Z"
+
+def test_the_default_does_not_change(zone):
+    zone(TOKYO)
+
+    assert display_time("2026-11-05T06:20:00.123456Z") == \
+        "2026-11-05 15:20:00 JST"
+    assert display_time("2026-11-05T06:20:00.123456Z", False) == \
+        "2026-11-05 15:20:00 JST"
+
+# A log record: only its first field is a date/time ----------------------- #
+
+STAMP = "2026-11-05T06:20:00.123456+00:00"
+SHOWN = "2026-11-05 15:20:00.123 JST"
+
+def test_only_the_first_field_changes(zone):
+    zone(TOKYO)
+    rest = "     INFO  RECORDER  a\tb\n  Traceback   %s " + STAMP + "\n"
+
+    assert display_log_record(STAMP + rest) == SHOWN + rest
+    assert display_log_record(STAMP + "\ttext") == SHOWN + "\ttext"
+    assert display_log_record(STAMP + "\ntext") == SHOWN + "\ntext"
+    assert display_log_record(STAMP) == SHOWN
+    assert display_log_record(STAMP + rest, utc=True) == STAMP + rest
+
+@pytest.mark.parametrize("record", [
+    "Traceback (most recent call last):\n  File \"x.py\", line 1",
+    "2026-12-29_04:35:22.897     INFO  RECORDER text",    # an older sender
+    "2026-11-05T06:20:00 INFO no offset",
+    "2026-11-05T06:20:00Z, then a comma",
+    "  2026-11-05T06:20:00Z starts with a space",
+    "\n2026-11-05T06:20:00Z starts with a new line",
+    "", " ", None, 12.5,
+])
+def test_a_record_with_no_time_is_not_changed(record, zone):
+    zone(TOKYO)
+
+    result = display_log_record(record)
+
+    assert result == record
+    assert type(result) is type(record)
 
 # --------------------------------------------------------------------------- #
