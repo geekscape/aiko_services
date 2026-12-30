@@ -362,12 +362,16 @@ class RecordStore(Interface):
         abrupt                 (NUMBER, AT) of each start after an abrupt stop
         clock                  (NUMBER, AT) of each record before which the
                                clock went back
+        incomplete             True if the last line of the newest file has
+                               no end: a write that is not complete.  Its
+                               line is also in "damaged" and "problems"
         problems               (NAME, TEXT) for each problem
         state, error           "storing" or "fault", and the last error
         pending, not_stored    records that wait, and that were refused
 
         "quick" reads the summary and the newest file only.  The first two
-        lines are then complete, and the others are what was found so far"""
+        lines are then complete, and "problems" has the files that are
+        absent.  The others are what was found so far"""
 
 def record_store_args(storage, file_size=FILE_SIZE, read_only=False):
     """init_args for composing a RecordStoreFileImpl.  The current directory
@@ -468,6 +472,18 @@ def lock_store(pathname=LOCK_NAME):
     except BaseException:
         os.close(file)
         raise
+
+def store_version(pathname=LOCK_NAME):
+    """The version of the store, as text.  None if it is not known, for
+    example after an abrupt stop of the first start.  Nothing is written"""
+
+    try:
+        with open(pathname, "rb") as file:
+            text = _read_text(file.read(256).split(b"\n")[0])
+    except FileNotFoundError:
+        return None
+    return None if text is None  \
+        else " ".join(map(str, parse(f"{text})")[1]))
 
 def is_store_locked(pathname=LOCK_NAME):
     """True if a process has the lock.  Nothing is written"""
@@ -1593,7 +1609,8 @@ class _Sequence:
             "absent", "repeated", "unknown", "pending", "not_stored")}
         report.update(sources={}, abrupt=[
             (number, at) for number, (at, _) in sorted(self._starts.items())],
-            clock=[], problems=[], error=None, state="storing")
+            clock=[], problems=[], error=None, state="storing",
+            incomplete=False)
         report.update(files=len(self._files), pending=len(self._pending),
             not_stored=self._not_stored)
         if self._error:
@@ -1608,11 +1625,14 @@ class _Sequence:
                     if self._active and self._active.file == file  \
                     else self._contents_of(file)
             _add_to_report(report, contents)
+        self._check_names(report)
         if quick:
+            report["problems"] += [
+                (f"{file}.index", "absent") for file in self._files[:-1]
+                if not os.path.isfile(self._path(f"{file}.index"))]
             report["damaged"] = sum(count for count, _ in found.values())
             report["absent"] = sum(count for _, count in found.values())
         else:
-            self._check_names(report)
             gaps = _View(set(), None)
             for file in self._files:
                 for _, line in self._lines_of(file):
@@ -1646,6 +1666,7 @@ class _Sequence:
             problems.append((str(file), f"damaged lines: {contents.damaged}"))
         if not piece.endswith(b"\n"):
             problems.append((str(file), "the last line is not complete"))
+            report["incomplete"] = file == self._files[-1]
         if contents.size > self._file_size:
             problems.append((str(file), f"too large: {contents.size} bytes"))
         if contents.first is None:

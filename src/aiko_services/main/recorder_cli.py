@@ -8,6 +8,7 @@
 # aiko_recorder exit
 # aiko_recorder list [-b] [SOURCE ...]
 # aiko_recorder read [-b] [-f] [-n COUNT] [--since TIME] [SOURCE ...]
+# aiko_recorder doctor [--quick] [--json]
 #
 #   aiko_recorder read                              # newest 10 records
 #   aiko_recorder read -n 50 -f                     # newest 50, then follow
@@ -30,6 +31,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
+import shutil
 import time
 import uuid
 
@@ -41,7 +43,7 @@ from aiko_services.main.log_model import (
 )
 from aiko_services.main.record_store import (
     BEGINNING, FLAG_ABSENT, FLAG_BINARY, KINDS, RecordStoreFileImpl,
-    record_store_args
+    STORE_VERSION, is_store_locked, record_store_args, store_version
 )
 from aiko_services.main.recorder import (
     COUNT_MAXIMUM, LRU_CACHE_SIZE, PROTOCOL, REPLY_LIMIT, RING_BUFFER_SIZE,
@@ -206,6 +208,38 @@ def report(text):
 # --------------------------------------------------------------------------- #
 # Through the Recorder
 
+def run_event_loop():
+    """How it ended: "finished", "Ctrl-C" or "no server" """
+
+    try:
+        aiko.process.run(loop_when_no_handlers=True)
+    except KeyboardInterrupt:
+        return "Ctrl-C"
+    except SystemExit as error:
+        return "Ctrl-C" if "KeyboardInterrupt" in str(error) else "no server"
+    return "finished"
+
+class Variables:
+    """Reads some shared variables of a Recorder, one time.  They arrive as
+    text, in the dictionary "values" """
+
+    def __init__(self, values):
+        self._values = values
+        self._topic = f"{aiko.topic_path}/variables_{uuid.uuid4().hex[:16]}"
+        aiko.process.add_message_handler(self._handler, self._topic)
+
+    def request(self, topic_path, names):
+        aiko.message.publish(f"{topic_path}/control",
+            generate("share", [self._topic, 0, names]))
+
+    def _handler(self, _aiko, topic, payload_in):
+        try:
+            command, arguments = parse(payload_in)
+        except ValueError:
+            return
+        if command == "add" and len(arguments) == 2:
+            self._values[arguments[0]] = arguments[1]
+
 class Session:
     """One use of the running Recorder: discover it, send the requests, and
     give each reply to its handler.  The timeout includes the discovery.
@@ -219,8 +253,7 @@ class Session:
         self._requests = []          # (function, arguments, reader or None)
         self._timeout = timeout
         self._topic_path = None      # of the Recorder
-        self._topic_variables = f"{aiko.topic_path}/variables_"  \
-                                f"{uuid.uuid4().hex[:16]}"
+        self._variables = Variables(self.variables)
 
     def request(self, function, arguments, response_handler):
         self._requests.append((function, arguments, ResponseReader(
@@ -273,8 +306,8 @@ class Session:
         if self._topic_path is not None:
             return                             # one Recorder is sufficient
         self._topic_path = service_details[0]
-        aiko.message.publish(f"{self._topic_path}/control", generate("share",
-            [self._topic_variables, 0, ["reply_limit", "storage.state"]]))
+        self._variables.request(
+            self._topic_path, ["reply_limit", "storage.state"])
         for function, arguments, reader in self._requests:
             if reader:
                 arguments = [reader.topic_response, *arguments]
@@ -283,17 +316,7 @@ class Session:
             event.remove_timer_handler(self._no_recorder)
             self.finish()
 
-    def _variables_handler(self, _aiko, topic, payload_in):
-        try:
-            command, arguments = parse(payload_in)
-        except ValueError:
-            return
-        if command == "add" and len(arguments) == 2:
-            self.variables[arguments[0]] = arguments[1]
-
     def run(self):
-        aiko.process.add_message_handler(
-            self._variables_handler, self._topic_variables)
         readers = [reader for _, _, reader in self._requests if reader]
         for reader in readers:
             reader.start()
@@ -301,17 +324,12 @@ class Session:
             event.add_timer_handler(self._no_recorder, self._timeout)
         do_discovery(
             Recorder, ServiceFilter(protocol=PROTOCOL), self._add_handler)
-        try:
-            aiko.process.run(loop_when_no_handlers=True)
-        except KeyboardInterrupt:
+        end = run_event_loop()
+        if end == "Ctrl-C":
             return max(self.status, 130)
-        except SystemExit as error:
-            if "KeyboardInterrupt" in str(error):
-                return max(self.status, 130)
-            if not self._is_finished:          # no MQTT server
-                report(f"Error: no connection to the MQTT server.  "
-                       f"{USE_STORE}")
-                return 1
+        if end == "no server" and not self._is_finished:
+            report(f"Error: no connection to the MQTT server.  {USE_STORE}")
+            return 1
         return self.status
 
     def is_correct(self, response):
@@ -707,6 +725,264 @@ def read_command(count, follow, kind, since, until, level, grep, ignore_case,
         status = read_from_recorder(kind, sources, count, record_filter,
             duration, follow, timeout, output)
     raise SystemExit(status)
+
+# --------------------------------------------------------------------------- #
+# "doctor": Recorder plan, section 4.16
+
+OK, WARNING, FAULT = "OK", "WARNING", "FAULT"
+RESULTS = (OK, WARNING, FAULT)       # the exit status is the index
+
+SETTLE_TIME = 0.5                    # seconds, for a second Recorder
+TIMES_SHOWN = 5                      # the newest ones
+
+DOCTOR_VARIABLES = ["metrics.not_stored", "storage.state", "storage.url",
+                    "storage_free"]
+
+class Doctor:
+    """Examines a store and its Recorder, and changes nothing"""
+
+    def __init__(self, directory, quick=False, utc=False):
+        self.directory = directory
+        self.quick = quick
+        self.utc = utc
+        self.checks = []             # (AREA, RESULT, TEXT, ADVICE or None)
+        self.is_locked = False
+
+    def status(self):
+        return max((RESULTS.index(result) for _, result, _, _ in self.checks),
+                   default=0)
+
+    def add(self, area, result, text, advice=None):
+        self.checks.append((area, result, text, advice))
+
+    def _times(self, entries):
+        times = [display_time(at, self.utc)
+                 for _, at in entries[-TIMES_SHOWN:]]
+        more = "the newest: " if len(entries) > len(times) else ""
+        return f"{len(entries)} ({more}{', '.join(times)})"
+
+    def location(self, storage_free):
+        """The store, or None if it cannot be read"""
+
+        area = "Location"
+        try:
+            store = open_store_to_read(f"file:{self.directory}")
+            status = os.stat(".")
+            self.is_locked = is_store_locked()
+            version = store_version()
+            usage = shutil.disk_usage(".")
+        except ValueError as error:
+            self.add(area, FAULT, str(error))
+            return None
+        except OSError as error:
+            self.add(area, FAULT, f"The store cannot be read: {error}",
+                f'Examine "{self.directory}", or use "--store"')
+            return None
+        self.add(area, OK, f"The store is {self.directory}")
+        if version not in (None, str(STORE_VERSION)):
+            self.add(area, FAULT, f"The store has the version {version}, and "
+                f"this program can use version {STORE_VERSION}",
+                "Use a later version of Aiko Services")
+            return None
+        if status.st_uid != os.geteuid():
+            self.add(area, WARNING, "A different user owns the store",
+                "Run the Recorder and this command as the same user")
+        if status.st_mode & 0o077:
+            self.add(area, WARNING, "Other users can read or write the store: "
+                f"its permissions are {status.st_mode & 0o777:o}",
+                f'chmod 700 "{self.directory}"')
+        free = 100 * usage.free / usage.total if usage.total else 0
+        text = f"{free:.0f}% of the disk is free, and the limit is "  \
+               f"{storage_free}%"
+        if free < storage_free:
+            self.add(area, FAULT, f"{text}: records are not stored",
+                "Remove other files, or use a smaller \"--storage_free\"")
+        else:
+            self.add(area, OK, text)
+        return store
+
+    def store(self, store):
+        reports = store.check(self.quick)
+        if self.is_locked and any(
+            report["problems"] for report in reports.values()):
+            reports = store.check(self.quick)  # a file closed at that moment
+        for kind, report in reports.items():
+            self._records(kind, report)
+            self._files(kind, report)
+            self._stops(kind, report)
+
+    def _records(self, kind, report):
+        area = "Records"
+        damaged = report["damaged"]
+        if report["incomplete"] and self.is_locked:
+            damaged -= 1                       # a write that continues
+        if report["absent"]:
+            self.add(area, FAULT, f"{kind}: {report['absent']} records are "
+                "lost", "They cannot be made again.  Examine the disk")
+        if damaged:
+            self.add(area, WARNING, f"{kind}: {damaged} lines are damaged or "
+                "not complete", "One is usual after an abrupt stop.  If there "
+                "are more, examine the disk")
+        if report["repeated"]:
+            self.add(area, WARNING, f"{kind}: {report['repeated']} records "
+                "are there two times", "Each one is shown one time")
+        if report["unknown"]:
+            self.add(area, WARNING, f"{kind}: {report['unknown']} lines are "
+                "from a later version", "Use a later version of Aiko Services")
+        if not (damaged or any(report[name] for name in
+            ("absent", "repeated", "unknown"))):
+            part = ", in the files that were read" if self.quick else ""
+            self.add(area, OK, f"{kind}: {report['lines']} lines, and none is "
+                f"damaged or absent{part}")
+
+    def _files(self, kind, report):
+        files, indexes = [], []
+        for name, text in report["problems"]:
+            if text.startswith("damaged lines") or "not complete" in text:
+                continue                       # in "Records"
+            made_again = name in ("summary", "changes") or  \
+                name.endswith(".index")
+            (indexes if made_again else files).append(f"{kind}/{name}: {text}")
+        for text in files:
+            self.add("Files", WARNING, text,
+                'If "Records" shows no loss, no action is necessary')
+        if not files:
+            self.add("Files", OK, f"{kind}: {report['files']} files, "
+                f"{report['size']} bytes")
+        for text in indexes:
+            self.add("Index", WARNING, text,
+                "The Recorder makes it again when it starts")
+        if not indexes:
+            self.add("Index", OK, f"{kind}: it agrees with the records")
+
+    def _stops(self, kind, report):
+        area = "Stops"
+        if report["abrupt"]:
+            self.add(area, WARNING, f"{kind}: abrupt stops: "
+                f"{self._times(report['abrupt'])}", 'Use "aiko_recorder '
+                'exit", Ctrl-C or SIGTERM to stop the Recorder')
+        if report["clock"]:
+            self.add(area, WARNING, f"{kind}: the clock went back: "
+                f"{self._times(report['clock'])}", '"--since" and "--until" '
+                "can be incorrect near these times")
+        if not report["abrupt"] and not report["clock"]:
+            self.add(area, OK, f"{kind}: no abrupt stop"
+                + ("" if self.quick else ", and the clock did not go back"))
+
+    def recorder(self, found, variables, end):
+        """"found" is {TOPIC_PATH: protocol}"""
+
+        area = "Recorder"
+        name, _, version = PROTOCOL.rpartition(":")
+        correct = [topic_path for topic_path, protocol in found.items()
+                   if protocol == PROTOCOL]
+        for topic_path, protocol in found.items():
+            if protocol != PROTOCOL:
+                self.add(area, WARNING, f"{topic_path} has the version "
+                    f"{protocol.removeprefix(f'{name}:')}, and not {version}",
+                    "Start it again with the same version as this command")
+        if not correct:
+            reason = "there is no connection to the MQTT server"  \
+                if end == "no server" else "no Recorder answers"
+            text = "A process has the lock of the store" if self.is_locked  \
+                else "No process has the lock of the store"
+            self.add(area, WARNING, f"{text}, and {reason}",
+                "Examine the MQTT server and the Registrar" if self.is_locked
+                or end == "no server" else 'Start it: "aiko_recorder"')
+            return
+        if len(correct) > 1:
+            self.add(area, WARNING, f"{len(correct)} Recorders operate: "
+                f"{', '.join(sorted(correct))}", "One is sufficient")
+        state = variables.get("storage.state")
+        text = f'{correct[0]} operates, and its "storage.state" is "{state}"'
+        advice = {
+            "fault": "Examine the disk, and the log of the Recorder",
+            "stopped": "There is too little free space",
+            "none": 'It was started with "--no_store"'}.get(state)
+        self.add(area, FAULT if state in ("fault", "stopped") else
+            WARNING if state in (None, "none") else OK, text, advice)
+        not_stored = variables.get("metrics.not_stored", "0")
+        if not_stored != "0":
+            self.add(area, WARNING, f"{not_stored} records were not stored "
+                "since it started", "They are lost if they are not in memory")
+        if len(correct) > 1 or state in (None, "none"):
+            return
+        host = correct[0].split("/")[1]
+        url = variables.get("storage.url", "")
+        if host != get_hostname() or not self.is_locked or  \
+            os.path.realpath(url.removeprefix("file:")) !=  \
+            os.path.realpath(self.directory):
+            self.add(area, WARNING, "It uses a different store: "
+                f"{url} on {host}", 'Use "--store", or run this command '
+                "on that host")
+
+def find_recorders(timeout):
+    """({TOPIC_PATH: protocol}, variables of the first one, how it ended)"""
+
+    found, values = {}, {}
+    variables = Variables(values)
+
+    def finish_timer():
+        event.remove_timer_handler(finish_timer)
+        aiko.process.terminate()
+
+    def add_handler(service_details, _):
+        topic_path, _, protocol = service_details[:3]
+        if not protocol.startswith(f"{PROTOCOL.rpartition(':')[0]}:"):
+            return
+        found[topic_path] = protocol
+        if len(found) == 1:
+            variables.request(topic_path, DOCTOR_VARIABLES)
+            event.remove_timer_handler(finish_timer)
+            event.add_timer_handler(finish_timer, min(timeout, SETTLE_TIME))
+
+    event.add_timer_handler(finish_timer, timeout)
+    do_discovery(Recorder, ServiceFilter(), add_handler)
+    return found, values, run_event_loop()
+
+@main.command(name="doctor")
+@click.option("--quick", is_flag=True,
+    help="Do not read each record: the last file and the sizes only")
+@click.option("--json", "is_json", is_flag=True, help="One JSON object")
+@click.option("--utc", is_flag=True,
+    help="Date/times in UTC, and not in local time")
+@click.option("--store", "store_url", default=STORE_URL, show_default=True,
+    metavar="STORAGE_URL", help="Store to examine")
+@click.option("--timeout", "-t", type=click.FloatRange(0.1), default=TIMEOUT,
+    show_default=True, help="Seconds to wait for the Recorder")
+
+def doctor_command(quick, is_json, utc, store_url, timeout):
+    """Examine the store and the Recorder, and change nothing
+
+    The exit status is 0 if all is OK, 1 for a WARNING and 2 for a FAULT"""
+
+    try:
+        directory = store_directory(store_url)
+    except ValueError as error:
+        raise click.UsageError(str(error))
+    found, variables, end = find_recorders(timeout)
+    if end == "Ctrl-C":
+        raise SystemExit(130)
+    doctor = Doctor(directory, quick, utc or is_json)
+    try:
+        storage_free = int(variables.get("storage_free", STORAGE_FREE))
+    except ValueError:
+        storage_free = STORAGE_FREE
+    store = doctor.location(storage_free)
+    if store:
+        doctor.store(store)
+    doctor.recorder(found, variables, end)
+    if is_json:
+        names = ("area", "result", "text", "advice")
+        click.echo(json.dumps({"result": RESULTS[doctor.status()],
+            "checks": [dict(zip(names, check)) for check in doctor.checks]},
+            ensure_ascii=False))
+    else:
+        for area, result, text, advice in doctor.checks:
+            click.echo(f"{result:<8} {area:<9} {text}")
+            if advice and result != OK:
+                click.echo(f"{'':<19}Advice: {advice}")
+    raise SystemExit(doctor.status())
 
 if __name__ == "__main__":
     main()

@@ -284,3 +284,34 @@ def test_follow_while_files_close(server):
     assert texts() == expected
     assert len(list((server.directory / "store/log").glob("*.index"))) > 20
     assert writer.returncode == 0 and follow.poll() is None
+
+def test_the_recorder_after_a_kill(server):
+    """The proof of Epic E3: the records from before the kill, one "abrupt
+    stop" line, and a "doctor" that shows a WARNING and no FAULT"""
+
+    boot = server.collect(f"{server.namespace}/service/registrar")
+    server.start(*REGISTRAR)
+    assert wait_for(lambda: any("found" in payload
+        for payload in boot.payloads()), 10)
+    source = f"{server.namespace}/a/1/0/log"
+    recorder, _ = start_recorder(server)
+    server.publish(source, "before")
+    time.sleep(1.5)                                  # the write period is 1 s
+    server.kill(recorder)
+    start_recorder(server)
+
+    read = server.start(*COMMAND, "read", source)
+    assert read.wait(timeout=10) == 0, server.output(read)
+    output = server.output(read)
+    assert "before" in output and output.count("-- abrupt stop --") == 1
+    def doctor():
+        process = server.start(
+            *COMMAND, "doctor", "--store", "file:store", "--json")
+        assert process.wait(timeout=15) in (0, 1, 2)
+        return json.loads(server.output(process).splitlines()[-1])
+    report = doctor()
+    results = {(check["area"], check["result"]) for check in report["checks"]
+               if "limit is" not in check["text"]}   # the disk of this host
+    assert ("Stops", "WARNING") in results, report
+    assert "FAULT" not in [result for _, result in results], report
+    assert ("Recorder", "WARNING") not in results, report

@@ -53,6 +53,7 @@ aiko_recorder read --since 15m --level WARNING
 | `aiko_recorder exit` | Stop the Recorder, after its records are stored |
 | `aiko_recorder list [SOURCE ...]` | List the sources: number of records, first and last time |
 | `aiko_recorder read [SOURCE ...]` | Show stored records, oldest first |
+| `aiko_recorder doctor` | Examine the store and the Recorder, and change nothing |
 
 **`run`** is the default sub-command. An option first, or an argument with a
 `/`, also starts it. `TOPIC_PATH_FILTER` is an MQTT topic filter, and defaults
@@ -90,6 +91,16 @@ aiko_recorder read -b --since 3d --level ERROR    # with no Recorder
   `--level`.
 - `-f` through the Recorder shows new records as they arrive. It does not show
   the end of a process until the next `read`. `-b -f` does.
+
+**`doctor`** reads each record, and examines the files, the free space and the
+Recorder. Each line has `OK`, `WARNING` or `FAULT`, and each problem has
+advice. The exit status is 0, 1 or 2, for a script or a monitor.
+
+- `--quick` reads only the newest file. Use it for a large store.
+- An abrupt stop stays in the store, so `doctor` shows a `WARNING` for it from
+  then on.
+- To repair a lost record is not possible. The Recorder makes an index or a
+  summary again when it starts.
 
 ### What is stored
 
