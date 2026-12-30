@@ -852,7 +852,6 @@ class _Sequence:
         self._load()
         last = self._files[-1] if self._files else None
         numbers = [contents.last for contents in self._closed.values()]
-        numbers += self._starts
         if last is not None and last not in self._closed:
             self._active = self._contents_of(last)
             if self._active.last is not None:
@@ -861,6 +860,14 @@ class _Sequence:
         numbers += [_target_of(_read_piece(piece))
                     for piece in self._changes.values()]
         in_use = self._active is not None and last == self._highest
+
+        # The "start" line in the summary comes before the mark.  A kill
+        # between them leaves a number that was never a line
+        previous = max(numbers, default=-1)
+        newest = max(self._starts, default=-1)
+        if newest > previous:
+            previous = max(previous, self._starts[newest][1])
+            numbers.append(newest)
 
         # The summary is on the disk before the first record.  If it is there
         # and no line is, then lines were lost
@@ -879,7 +886,7 @@ class _Sequence:
             else:
                 self._leave_active()
         else:
-            self._start_after_abrupt_stop(in_use)
+            self._start_after_abrupt_stop(in_use, previous)
         self.flush()
 
     def _continue_active(self):
@@ -904,13 +911,14 @@ class _Sequence:
         if not in_use:
             self._highest += 1
 
-    def _start_after_abrupt_stop(self, in_use):
+    def _start_after_abrupt_stop(self, in_use, previous):
+        """"previous" is the largest number of a line"""
+
         if in_use and self._active.damaged == 0:
             self._continue_active()
         else:
             self._leave_active()
             self._skip_lost_files(in_use)
-        previous = self._next_number - 1
         self._next_number += NUMBER_JUMP
         at = self._host.now()
         self._starts[self._next_number] = (at, previous)

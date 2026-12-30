@@ -383,6 +383,32 @@ def test_a_kill_just_after_a_normal_start_is_an_abrupt_stop(make):
     assert store.add("log", A, "new") > seen.number
     store.close()
 
+class KilledBeforeTheMark(FlushIsFast):
+    """The process ends after the "start" line, and before its mark"""
+
+    def write(self, file, data):
+        if b" abrupt " in data:
+            raise SystemExit
+        super().write(file, data)
+
+@pytest.mark.parametrize("kills", [1, 2])
+def test_a_kill_before_the_abrupt_mark_is_not_a_lost_record(make, kills):
+    store = make()
+    first = store.add("log", A, "one")
+    store.flush()
+    kill(store)
+    for _ in range(kills):
+        with pytest.raises(SystemExit):
+            make(host=KilledBeforeTheMark())
+    store = make()
+    assert words(0) == ["record", "abrupt"]
+    assert lines_of(0)[-1].number == first + (kills + 1) * JUMP
+    assert lines_of(0)[-1].values[1] == first
+    for quick in (True, False):
+        assert store.check(quick)["log"]["absent"] == 0
+    assert [record.flag for record in store.read("log")] == [None, "abrupt"]
+    store.close()
+
 @pytest.mark.parametrize("name", ["write", "flush"])
 @pytest.mark.parametrize("cut", [0, 1, 60, 200, 100_000])
 def test_after_a_flush_error_the_file_changes(make, name, cut):
