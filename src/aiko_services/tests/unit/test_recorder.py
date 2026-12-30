@@ -44,6 +44,12 @@ class FakeECProducer:
     def add_handler(self, handler):
         self.handler = handler
 
+    def get(self, item_name):
+        item = self.share
+        for key in item_name.split("."):
+            item = item.get(key) if isinstance(item, dict) else None
+        return item
+
     def update(self, item_name, item_value):
         self.updates.append((item_name, item_value))
         path = item_name.split(".")
@@ -250,6 +256,7 @@ def test_a_bad_size_leaves_the_one_in_force(recorder, item_name, value):
     in_force = actor.share[item_name]
 
     actor._ec_producer_change_handler("update", item_name, value)
+    actor._correct_timer()
 
     assert actor.share[item_name] == in_force
     assert (item_name, in_force) in actor.ec_producer.updates

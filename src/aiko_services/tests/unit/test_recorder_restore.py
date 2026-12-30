@@ -24,6 +24,7 @@ from aiko_services.main import record_store as record_store_module
 from aiko_services.main import recorder as recorder_module
 from aiko_services.main.record_store import read_line
 from aiko_services.main.recorder import RecorderImpl, open_store
+from aiko_services.main.utilities import parse
 from aiko_services.tests.unit.test_record_store import Faulty
 from aiko_services.tests.unit.test_recorder import FakeECProducer
 
@@ -276,7 +277,7 @@ def test_no_store_operates_as_before(start, tmp_path):
     assert actor.share["storage"] == {"state": "none"}
     assert actor.get_records(A) == ["one"]
     assert actor.share["lru_cache"] == {A: "one"}
-    assert actor.share["metrics"]["not_stored"] == 0
+    assert "not_stored" not in actor.share["metrics"]
     assert os.listdir(tmp_path) == []
 
 def test_a_bad_source_is_not_stored(start):
@@ -314,7 +315,8 @@ def test_a_change_of_write_period_moves_the_timer(start, monkeypatch):
     actor._ec_producer_change_handler("update", "write_period", "nan")
     actor._ec_producer_change_handler("update", "write_period", "0.01")
 
-    assert calls == [(actor._write_timer, None), (actor._write_timer, 0.5)]
+    assert [call for call in calls if call[0] != actor._correct_timer] ==  \
+        [(actor._write_timer, None), (actor._write_timer, 0.5)]
     assert actor.share["write_period"] == 0.5
 
 def test_a_copy_of_a_store_is_refused(start, tmp_path):
@@ -467,3 +469,164 @@ def test_the_time_of_the_sender_stays_in_the_text(start, text):
     actor = start()
     assert actor.get_records(A) == [text]
     assert actor.share["lru_cache"][A] == text
+
+# T3.6: shared variables --------------------------------------------------- #
+#
+# The names and values are in documentation/design/recorder/record_form.md,
+# section 6.1
+
+@pytest.fixture
+def consume(start, monkeypatch):
+    """consume(actor) gives a function that sends a message to the "control"
+    topic, and gives what a consumer of all variables has then"""
+
+    def attach(actor):
+        actor.ec_producer = producer = aiko.compose_instance(
+            aiko.ECProducerImpl, aiko.ec_producer_args(actor, actor.share))
+        producer.add_handler(actor._ec_producer_change_handler)
+        consumer = {}
+
+        class Message:
+            subscribe = unsubscribe = lambda self, topic: None
+
+            def publish(self, topic, payload):
+                if topic != "consumer":
+                    return
+                command, parameters = parse(payload)
+                if command == "remove":
+                    name = parameters[0]
+                    for key in list(consumer):
+                        if key == name or key.startswith(f"{name}."):
+                            del consumer[key]
+                elif command in ("add", "update"):
+                    consumer[parameters[0]] = parameters[1]
+        monkeypatch.setattr(aiko.aiko, "message", Message())
+
+        def send(payload):
+            producer._producer_handler(
+                aiko.aiko, producer.topic_in, payload)
+            if actor._corrections:                   # it is a timer
+                actor._correct_timer()
+            return consumer
+        send("(share consumer 60 *)")
+        return send
+    yield attach
+
+def test_each_state(start, host, disk, monkeypatch):
+    def state(actor):
+        return actor.share["storage"]["state"]
+
+    assert state(start(store=False)) == "none"
+    with monkeypatch.context() as context:
+        context.setattr(RecorderImpl, "_restore_timer", lambda self: None)
+        actor = start()
+        assert state(actor) == "restoring"
+    actor._restore_timer()
+    assert state(actor) == "storing"
+    disk["free"] = 9                                 # the default is 10
+    actor._write_timer()
+    assert state(actor) == "stopped"
+    disk["free"] = 10
+    actor._write_timer()
+    assert state(actor) == "storing"
+    host.fail.add("write")
+    deliver(actor, A, "text")
+    actor._write_timer()
+    assert state(actor) == "fault"
+    host.fail.clear()
+    actor._write_timer()
+    assert state(actor) == "storing"
+
+STATE_WRITES = [
+    "(update storage.state none)", "(update storage.url file:x)",
+    "(update storage.lost 5)", "(update storage.damaged 5)",
+    "(remove storage.state)", "(update storage x)", "(remove storage)",
+    "(update metrics.records 77)", "(add metrics.pending 77)",
+    "(update metrics.not_stored 77)", "(update metrics x)",
+    "(remove metrics)", "(update filters (a))", "(remove filters)",
+    "(update registrar a/b/1/1)", "(add registrar a/b/1/1)",
+    f"(update lru_cache.{A} x)", f"(remove lru_cache.{A})",
+    f"(add lru_cache.{B} x)", "(update lru_cache x)", "(remove lru_cache)"]
+
+@pytest.mark.parametrize("payload", STATE_WRITES)
+def test_a_write_to_a_state_variable_has_no_effect(start, consume, payload):
+    """A consumer has the value in force after it, and not the value of the
+    client.  The Recorder also continues to publish"""
+
+    actor = start()
+    deliver(actor, A, "one")
+    actor._publish_timer()
+    send = consume(actor)
+    before = dict(send("(share other 0 *)"))
+    assert before["storage.state"] == "storing"
+
+    assert send(payload) == before
+    assert send(payload) == before                   # and one more time
+
+    deliver(actor, A, "two")
+    after = send("(share other 0 *)")
+    assert after["metrics.records"] == "2"
+    assert after[f"lru_cache.{A}"] == "two"
+    assert actor.get_records(A) == ["one", "two"]
+    assert actor.share["metrics"]["records"] == 2
+
+@pytest.mark.parametrize("name, values", [
+    ("reply_limit", ["0", "65537", "x", "1.5"]),
+    ("storage_free", ["-1", "100", "x"]),
+    ("write_period", ["0", "0.05", "61", "nan", "inf", "x"]),
+    ("lru_cache_size", ["0", "4097"]), ("ring_buffer_size", ["0", "4097"])])
+def test_a_parameter_out_of_range(start, consume, name, values):
+    """A consumer had the refused value, because the correction was sent
+    before it"""
+
+    actor = start()
+    send = consume(actor)
+    in_force = send("(share other 0 *)")[name]
+    for value in values:
+        assert send(f"(update {name} {value})")[name] == in_force
+    assert send(f"(remove {name})")[name] == in_force
+
+    assert send(f"(update {name} 8)")[name] in ("8", "8.0")
+    assert actor.share[name] == 8 == actor._parameter(name)
+
+def test_a_value_that_is_not_available_is_absent(start):
+    actor = start(store=False)
+    actor._publish_timer()
+    assert actor.share["storage"] == {"state": "none"}
+    assert sorted(actor.share["metrics"]) == ["evicted", "records", "topics"]
+    assert "registrar" not in actor.share
+
+    actor = start()
+    actor._publish_timer()
+    assert sorted(actor.share["storage"]) ==  \
+        ["damaged", "lost", "state", "url"]
+    actor.registrar_handler_call(
+        "found", {"topic_path": "aikotest/host/9/1"})
+    actor._publish_timer()
+    assert actor.share["registrar"] == "aikotest/host/9/1"
+    actor.registrar_handler_call("absent", None)
+    actor._publish_timer()
+    assert "registrar" not in actor.share
+
+def test_the_damage_that_the_store_found(start, tmp_path):
+    actor = start()
+    deliver(actor, A, "one", "two", "three")
+    actor.close_store()
+    path = tmp_path / "store/log/0"
+    path.write_bytes(path.read_bytes().replace(b"3:two", b"3:TWO"))
+    for name in os.listdir(tmp_path / "store/log"):
+        if name != "0":
+            (tmp_path / "store/log" / name).unlink()
+
+    actor = start()
+    actor._publish_timer()
+
+    assert actor.share["storage"]["damaged"] == 1
+    assert actor.share["storage"]["lost"] == 1
+
+def test_the_state_is_published_only_when_it_changes(start):
+    actor = start()
+    actor._publish_timer()
+    actor.ec_producer.updates.clear()
+    actor._publish_timer()
+    assert actor.ec_producer.updates == []

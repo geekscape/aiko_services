@@ -69,8 +69,8 @@ import unicodedata
 
 from aiko_services.main import *
 from aiko_services.main.record_store import (
-    FLAG_ABRUPT, FLAG_BINARY, FLAG_ENDED, FLAG_REDACTED, KINDS, NAME_SIZE,
-    RecordStoreFileImpl, lock_store, record_store_args
+    FLAG_ABRUPT, FLAG_ABSENT, FLAG_BINARY, FLAG_ENDED, FLAG_REDACTED, KINDS,
+    NAME_SIZE, RecordStoreFileImpl, lock_store, record_store_args
 )
 from aiko_services.main.response import check_topic_response, send_response
 from aiko_services.main.storage import StorageFileImpl
@@ -95,6 +95,14 @@ WRITE_PERIOD = 1.0       # seconds between writes to the disk
 RESTORE_FILES = 8        # read by a start, to fill the ring buffers
 PUBLISH_PERIOD = 1.0     # seconds, at least, between values of a counter
 REPORT_PERIOD = 60.0     # seconds, at least, between equal storage reports
+
+# Shared variables that only the Recorder changes: record_form.md, section 6.1.
+# Each topic has "lru_cache.TOPIC" too
+CONTAINERS = ("lru_cache", "metrics", "storage")
+STATES = frozenset((
+    "filters", "metrics.evicted", "metrics.not_stored", "metrics.pending",
+    "metrics.records", "metrics.topics", "registrar", "storage.damaged",
+    "storage.lost", "storage.state", "storage.url"))
 
 COUNT_MAXIMUM = 65_536   # records that a request can ask for
 SOURCES_MAXIMUM = 64     # in one request
@@ -210,6 +218,10 @@ class RecorderImpl(Recorder):
         self.write_period = float(write_period)
         self._storage_state = "restoring" if record_store  \
             else "fault" if store_error else "none"
+        self._store_url = store_url
+        self._damaged = self._lost = None      # None: not available
+        self._registrar = None                 # topic path of the primary
+        self._corrections = set()              # names that a client changed
 
         self._filters = []
         self._subscriptions = []    # they have each filter, with no overlap
@@ -227,14 +239,18 @@ class RecorderImpl(Recorder):
                 "records": 0,     # log records recorded
                 "topics": 0,      # topics held, which is the LRU cache length
                 "evicted": 0,     # topics evicted, each one losing its records
-                "pending": 0,     # records that wait to go to the disk
-                "not_stored": 0,  # records that did not go to the disk
             },
             "storage": {"state": self._storage_state},
         })
+        if self._storage_state != "none":
+            self.share["metrics"].update({
+                "pending": 0,     # records that wait to go to the disk
+                "not_stored": 0,  # records that did not go to the disk
+            })
         if store_url:
             self.share["storage"]["url"] = store_url
         self.ec_producer.add_handler(self._ec_producer_change_handler)
+        self.set_registrar_handler(self._registrar_handler)
 
         self.record_start(topic_path_filter)
         if store_error:
@@ -243,23 +259,90 @@ class RecorderImpl(Recorder):
         if self._store:                        # one function for each timer
             event.add_timer_handler(self._restore_timer, 0.0)
             event.add_timer_handler(self._write_timer, self.write_period)
-        if self._storage_state != "none":
-            event.add_timer_handler(self._publish_timer, PUBLISH_PERIOD)
+        event.add_timer_handler(self._publish_timer, PUBLISH_PERIOD)
 
     def _ec_producer_change_handler(self, command, item_name, item_value):
     # "log_level" is the Actor's, which handles it through self.logger.
     # The Recorder had its own handler for it, and its own module logger,
     # when it refined Service
+    # Each publication of the Recorder arrives here too, with the value in
+    # force, and thus changes nothing
         if item_name in PARAMETERS:
             self._set_parameter(item_name, item_value)
+        elif item_name in CONTAINERS or  \
+            (item_name in STATES or item_name.startswith("lru_cache.")) and  \
+            item_value != self._state_of(item_name):
+            self._correct(item_name)
+
+    def _correct(self, item_name):
+        """Publish the value in force, after the ECProducer published the
+        value of the client.  If it is before, a consumer keeps the value of
+        the client"""
+
+        if not self._corrections:
+            event.add_timer_handler(self._correct_timer, 0.0)
+        self._corrections.add(item_name)
+
+    def _correct_timer(self):
+        event.remove_timer_handler(self._correct_timer)
+        names, self._corrections = self._corrections, set()
+        states = [*STATES, *(f"lru_cache.{topic}" for topic in self.lru_cache)]
+        for container in names.intersection(CONTAINERS):
+            self.ec_producer.remove(container)     # it can be one value
+            names.update(name for name in states
+                         if name.startswith(f"{container}."))
+        for name in sorted(names.difference(CONTAINERS)):
+            value = self._parameter(name) if name in PARAMETERS  \
+                else self._state_of(name)
+            self._publish(name, value)
+        self._corrections.clear()                  # from remove(), above
+
+    def _publish(self, name, value):
+        """A value that is not available is absent"""
+
+        if value is None:
+            self.ec_producer.remove(name)
+        else:
+            self.ec_producer.update(name, value)
+
+    def _state_of(self, name):
+        """The value in force of a shared variable that only the Recorder
+        changes, or None.  It is called for each record"""
+
+        container, _, topic = name.partition(".")
+        if container == "lru_cache":           # get() makes a topic newer
+            records = self.lru_cache.lru_cache.get(topic)
+            return self._record_text(records[-1])  \
+                if records and "." not in topic else None
+        if name == "metrics.pending":
+            if self._storage_state == "none":
+                return None
+            return self._store.waiting() if self._store else 0
+        if name == "metrics.not_stored" and self._storage_state == "none":
+            return None
+        return {
+            "filters": list(self._filters),
+            "metrics.evicted": self._evicted,
+            "metrics.not_stored": self._not_stored,
+            "metrics.records": self._records,
+            "metrics.topics": len(self.lru_cache),
+            "registrar": self._registrar,
+            "storage.damaged": self._damaged,
+            "storage.lost": self._lost,
+            "storage.state": self._storage_state,
+            "storage.url": self._store_url}.get(name)
+
+    def _registrar_handler(self, action, registrar):
+        self._registrar = registrar.get("topic_path")  \
+            if action == "found" and registrar else None
 
     def _parameter(self, item_name):
         return self.lru_cache.size if item_name == "lru_cache_size"  \
             else getattr(self, item_name)
 
     def _set_parameter(self, item_name, item_value):
-        """Apply a value a client changed, or publish the one still in
-        force, so that a bad Dashboard edit converges back"""
+        """Apply a value a client changed, and publish the one in force, so
+        that a bad Dashboard edit converges back"""
 
         value_type, minimum, maximum = PARAMETERS[item_name]
         in_force = self._parameter(item_name)
@@ -269,10 +352,10 @@ class RecorderImpl(Recorder):
             value = None
         if value == in_force:
             return                              # our own publication
+        self._correct(item_name)
         if value is None or not minimum <= value <= maximum:
             self.logger.warning(f"{item_name} must be {minimum} to {maximum}, "
                             f"not {item_value!r:.80}: unchanged")
-            self.ec_producer.update(item_name, in_force)
             return
         if item_name == "lru_cache_size":
             for topic, _ in self.lru_cache.resize(value):
@@ -421,6 +504,7 @@ class RecorderImpl(Recorder):
                 topic, deque(payloads, maxlen=self.ring_buffer_size))
             self._publish_newest(topic, payloads[-1])
         self._publish_metrics()
+        self._find_damage()
         self._write_timer()
 
     def _store_record(self, topic, payload):
@@ -451,12 +535,22 @@ class RecorderImpl(Recorder):
         if state != self._storage_state:
             self._storage_state = state
             self.ec_producer.update("storage.state", state)
+            if state == "fault":
+                self._find_damage()
             self._report(state, {
                 "storing": "Records go to the store",
                 "stopped": "Records do not go to the store: less than "
                           f"{self.storage_free}% of the disk is free",
                 "fault": f"The disk has an error: {self._error()}"
             }[state])
+
+    def _find_damage(self):
+        """What the store found so far.  Its cost increases with the number
+        of files, so it is not done each second"""
+
+        report = self._store.check(quick=True).values()
+        self._damaged = sum(kind["damaged"] for kind in report)
+        self._lost = sum(kind["absent"] for kind in report)
 
     def _error(self):
         for report in self._store.check(quick=True).values():
@@ -485,6 +579,8 @@ class RecorderImpl(Recorder):
                 return []
             records = self._store.read(
                 kind, names, min(limit or COUNT_MAXIMUM, self.reply_limit))
+            if any(record.flag == FLAG_ABSENT for record in records):
+                self._find_damage()
             if seconds:
                 start = _time_before(seconds)
                 records = [record for record in records
@@ -563,18 +659,21 @@ class RecorderImpl(Recorder):
             return None
 
     def _publish_timer(self):
-        pending = self._store.waiting() if self._store else 0
-        for name, value in (("pending", pending),
-                            ("not_stored", self._not_stored)):
-            if self.share["metrics"].get(name) != value:
-                self.ec_producer.update(f"metrics.{name}", value)
+        """Publish each state that changed, at most one time each second"""
+
+        for name in ("registrar", "metrics.pending", "metrics.not_stored",
+                     "storage.damaged", "storage.lost"):
+            value = self._state_of(name)
+            if self.ec_producer.get(name) != value:
+                self._publish(name, value)
 
     def close_store(self):
         """A normal stop: each record is on the disk, then the stop mark.  A
         local function"""
 
         for timer in (
-            self._restore_timer, self._write_timer, self._publish_timer):
+            self._restore_timer, self._write_timer, self._publish_timer,
+            self._correct_timer):
             event.remove_timer_handler(timer)
         if not self._store:
             return
