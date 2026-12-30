@@ -202,9 +202,9 @@ publishes the value in force.
   exception, because a signal can arrive during a write.
 - **Reports.** The Recorder records its own log, so the rate of its warnings
   about the store and about requests has a limit.
-- **Corrections are sent by a timer.** `ECProducer` calls its handlers before
-  it publishes the write of a client. A correction in the handler would arrive
-  first, and each consumer would keep the refused value.
+- **Corrections.** The Recorder corrects a refused value in its `ECProducer`
+  handler. Consumers get the value of the client first, and then the correction
+  (see [Share](share.md)).
 
 ### CRC card
 

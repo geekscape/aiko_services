@@ -222,7 +222,7 @@ class RecorderImpl(Recorder):
         self._store_url = store_url
         self._damaged = self._lost = None      # None: not available
         self._registrar = None                 # topic path of the primary
-        self._corrections = set()              # names that a client changed
+        self._is_correcting = False
 
         self._filters = []
         self._subscriptions = []    # they have each filter, with no overlap
@@ -276,27 +276,23 @@ class RecorderImpl(Recorder):
             self._correct(item_name)
 
     def _correct(self, item_name):
-        """Publish the value in force, after the ECProducer published the
-        value of the client.  If it is before, a consumer keeps the value of
-        the client"""
+        """Publish the value in force.  The consumers have the value of the
+        client, and this one arrives after it"""
 
-        if not self._corrections:
-            event.add_timer_handler(self._correct_timer, 0.0)
-        self._corrections.add(item_name)
-
-    def _correct_timer(self):
-        event.remove_timer_handler(self._correct_timer)
-        names, self._corrections = self._corrections, set()
-        states = [*STATES, *(f"lru_cache.{topic}" for topic in self.lru_cache)]
-        for container in names.intersection(CONTAINERS):
-            self.ec_producer.remove(container)     # it can be one value
-            names.update(name for name in states
-                         if name.startswith(f"{container}."))
-        for name in sorted(names.difference(CONTAINERS)):
-            value = self._parameter(name) if name in PARAMETERS  \
-                else self._state_of(name)
-            self._publish(name, value)
-        self._corrections.clear()                  # from remove(), above
+        if self._is_correcting:                # remove(), below, arrives here
+            return
+        self._is_correcting = True
+        try:
+            names = [item_name]
+            if item_name in CONTAINERS:
+                self.ec_producer.remove(item_name)     # it can be one value
+                topics = [f"lru_cache.{topic}" for topic in self.lru_cache]
+                names = [name for name in sorted([*STATES, *topics])
+                         if name.startswith(f"{item_name}.")]
+            for name in names:
+                self._publish(name, self._state_of(name))
+        finally:
+            self._is_correcting = False
 
     def _publish(self, name, value):
         """A value that is not available is absent"""
@@ -353,10 +349,10 @@ class RecorderImpl(Recorder):
             value = None
         if value == in_force:
             return                              # our own publication
-        self._correct(item_name)
         if value is None or not minimum <= value <= maximum:
             self.logger.warning(f"{item_name} must be {minimum} to {maximum}, "
                             f"not {item_value!r:.80}: unchanged")
+            self.ec_producer.update(item_name, in_force)
             return
         if item_name == "lru_cache_size":
             for topic, _ in self.lru_cache.resize(value):
@@ -667,8 +663,7 @@ class RecorderImpl(Recorder):
         local function"""
 
         for timer in (
-            self._restore_timer, self._write_timer, self._publish_timer,
-            self._correct_timer):
+            self._restore_timer, self._write_timer, self._publish_timer):
             event.remove_timer_handler(timer)
         if not self._store:
             return

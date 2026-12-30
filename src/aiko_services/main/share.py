@@ -220,6 +220,7 @@ class ECProducerImpl(ECProducer):
         self.topic_out = topic_out if topic_out else service.topic_state
         self.handlers = set()
         self.leases = {}
+        self._changes = {}     # item_name: its newest change, while in progress
         service.add_message_handler(self._producer_handler, self.topic_in)
         service.add_tags(["ec=true"])
 
@@ -395,14 +396,30 @@ class ECProducerImpl(ECProducer):
         payload_out = f"(sync {response_topic})"
         aiko.message.publish(self.topic_out, payload_out)
 
+    # A handler can correct a value that a client wrote, with update() or
+    # remove().  The consumers get the value of the client first, so that
+    # the correction is the one that they keep.  The handlers that are left
+    # have then had the correction, and do not get the earlier value
+
     def _update_consumers(self, command, item_name, item_value):
-        for handler in self.handlers:
-            handler(command, item_name, item_value)
+        self._publish_consumers(command, item_name, item_value)
+
+        change = self._changes[item_name] = object()
+        try:
+            for handler in list(self.handlers):
+                handler(command, item_name, item_value)
+                if self._changes.get(item_name) is not change:
+                    break
+        finally:
+            if self._changes.get(item_name) is change:
+                del self._changes[item_name]
+
+    def _publish_consumers(self, command, item_name, item_value):
         if command == "remove":
             payload_out = generate(command, [item_name])
         else:
             payload_out = generate(command, [item_name, item_value])
-        for lease in self.leases.values():
+        for lease in list(self.leases.values()):
             if self._filter_compare(lease.filter, item_name):
                 response_topic = lease.lease_uuid
                 aiko.message.publish(response_topic, payload_out)

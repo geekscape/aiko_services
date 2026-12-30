@@ -244,6 +244,9 @@ Key design points:
   synonyms (both upsert). Accepted mutations are echoed verbatim on
   `topic_out` *and* fanned out per-lease. Local `update()`/`remove()`
   calls notify handlers and leases but do **not** echo on `topic_out`.
+- **A handler can refuse a value.** Consumers get a change before the handlers
+  are called. If a handler then calls `update()` or `remove()` for the same
+  item, that correction arrives last, so consumers and the Service agree.
 - **Payload generation**: `_update_consumers()` formats
   `({command} {item_name} {item_value})` with an f-string — a To Do notes
   it should use `generate()`. Complex `item_value`s (spaces, nested

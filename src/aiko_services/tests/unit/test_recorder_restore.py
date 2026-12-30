@@ -315,7 +315,7 @@ def test_a_change_of_write_period_moves_the_timer(start, monkeypatch):
     actor._ec_producer_change_handler("update", "write_period", "nan")
     actor._ec_producer_change_handler("update", "write_period", "0.01")
 
-    assert [call for call in calls if call[0] != actor._correct_timer] ==  \
+    assert calls ==  \
         [(actor._write_timer, None), (actor._write_timer, 0.5)]
     assert actor.share["write_period"] == 0.5
 
@@ -505,8 +505,6 @@ def consume(start, monkeypatch):
         def send(payload):
             producer._producer_handler(
                 aiko.aiko, producer.topic_in, payload)
-            if actor._corrections:                   # it is a timer
-                actor._correct_timer()
             return consumer
         send("(share consumer 60 *)")
         return send
