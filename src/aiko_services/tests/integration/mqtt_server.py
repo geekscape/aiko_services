@@ -18,6 +18,7 @@
 #   stop(process, timeout)          SIGTERM, then SIGKILL after "timeout"
 #   kill(process)                   SIGKILL
 #   output(process)                 the standard output and error, as text
+#   command(), environment()        for a process that a test starts itself
 #   stop_server()                   stop "mosquitto"
 #   start_server(keep_retained)     start "mosquitto" on the same port
 #   publish(topic, payload, retain) returns when the server has the message
@@ -258,7 +259,12 @@ class MqttServer:
             _stop_process(self._server)
             self._server = None
 
-    def _environment(self, variables):
+    def command(self, *arguments):
+        return [sys.executable, *arguments]
+
+    def environment(self, **variables):
+        """The environment of a process that uses this server"""
+
         environment = {name: value for name, value in os.environ.items()
                        if not name.startswith("AIKO_")}
         environment.update(
@@ -277,8 +283,8 @@ class MqttServer:
 
         output = self.directory / f"process_{len(self._outputs) + 1}.log"
         with open(output, "wb") as output_file:
-            process = subprocess.Popen([sys.executable, *arguments],
-                cwd=self.directory, env=self._environment(variables),
+            process = subprocess.Popen(self.command(*arguments),
+                cwd=self.directory, env=self.environment(**variables),
                 stdin=subprocess.DEVNULL, stdout=output_file,
                 stderr=subprocess.STDOUT)
         self._outputs[process] = output
