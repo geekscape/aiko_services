@@ -444,8 +444,7 @@ class ProcessImplementation(ProcessData):
 
 # topic_matcher() matches a ...
 # - literal topic without wildcards
-# - topic ending with a "#" wildcard, e.g prefix/#
-# - topic containing "+" wildcards, e.g prefix/+/+/+/suffix
+# - topic with "+" and "#" wildcards, by the rules of MQTT
 
     def topic_matcher(self, topic, topics):
         if topic in topics:
@@ -454,15 +453,8 @@ class ProcessImplementation(ProcessData):
             topics_matched = []
 
         for wildcard_topic in self._message_handlers_wildcard_topics:
-            tokens = topic.split("/")
-            wildcard_tokens = wildcard_topic.split("/")
-
-            if wildcard_tokens[-1] == "#":
-                if tokens[:-1] == wildcard_tokens[:-1]:
-                    topics_matched.append(wildcard_topic)
-            elif tokens[0] == wildcard_tokens[0] and  \
-                 tokens[-1] == wildcard_tokens[-1]:
-                    topics_matched.append(wildcard_topic)
+            if topic_filter_match(wildcard_topic, topic):
+                topics_matched.append(wildcard_topic)
         return topics_matched
 
 def process_create():

@@ -241,3 +241,28 @@ def test_two_handlers_of_one_topic_get_their_own_form(process, binary_first):
     process.add_message_handler(binary.handle, TOPIC)
     deliver(process, TOPIC)
     assert (binary.payloads[1:], text.payloads[1:]) == (["text"], ["text"])
+
+# Which filter agrees with a topic ----------------------------------------- #
+
+@pytest.mark.parametrize("topic_filter, topic", [
+    ("test/#", TOPIC), ("#", TOPIC), ("test/+/#", TOPIC),
+    ("test/host/#", TOPIC)])
+def test_a_filter_for_many_levels(process, topic_filter, topic):
+    handler = Handler()
+    process.add_message_handler(handler.handle, topic_filter)
+
+    deliver(process, topic)
+
+    assert handler.payloads == ["text"]
+
+@pytest.mark.parametrize("topic_filter", ["test/+/log", "test/+/2/+/log"])
+def test_a_filter_for_other_topics(process, topic_filter):
+    """The process also gets this topic, for its other handler"""
+
+    handler, other = Handler(), Handler()
+    process.add_message_handler(handler.handle, topic_filter)
+    process.add_message_handler(other.handle, WILDCARD)
+
+    deliver(process, TOPIC)
+
+    assert (handler.payloads, other.payloads) == ([], ["text"])

@@ -135,6 +135,7 @@ class RecorderImpl(Recorder):
         self._evicted = 0
 
         self._filters = []
+        self._subscriptions = []    # they have each filter, with no overlap
         self.share.update({
             "source_file": f"v{_VERSION}⇒ {__file__}",
         # One item for each recorded topic, holding its newest log record
@@ -189,11 +190,14 @@ class RecorderImpl(Recorder):
     def record_start(self, topic_path_filter):
         """Record the topics that match this filter as well"""
 
+        if not topic_filter_is_valid(topic_path_filter):
+            self.logger.warning(
+                f"Not a topic filter: {topic_path_filter!r:.300}")
+            return
         if topic_path_filter in self._filters:
             return                              # already recording it
         self._filters.append(topic_path_filter)
-        self.add_message_handler(
-            self._message_handler, topic_path_filter, binary=True)
+        self._subscribe()
         self.ec_producer.update("filters", list(self._filters))
         self.logger.info(f"Record: {topic_path_filter}")
 
@@ -204,8 +208,7 @@ class RecorderImpl(Recorder):
             self.logger.warning(f"Not recording: {topic_path_filter}")
             return
         self._filters.remove(topic_path_filter)
-        self.remove_message_handler(
-            self._message_handler, topic_path_filter)
+        self._subscribe()
         self.ec_producer.update("filters", list(self._filters))
         self.logger.info(f"Record stop: {topic_path_filter}")
 
@@ -220,9 +223,30 @@ class RecorderImpl(Recorder):
     def _publish_metrics(self):
         self.ec_producer.update("metrics.topics", len(self.lru_cache))
 
-    def _message_handler(self, aiko, topic, payload_in):
-        """Each payload arrives as bytes, and most of them are text"""
+    def _subscribe(self):
+        """Filters that overlap get one subscription, because an MQTT server
+        can send one copy of a message for each subscription.  The new ones
+        are first: a message at that moment can arrive two times, but it is
+        not lost"""
 
+        subscriptions = topic_filter_cover(self._filters)
+        for topic_filter in subscriptions:
+            if topic_filter not in self._subscriptions:
+                self.add_message_handler(
+                    self._message_handler, topic_filter, binary=True)
+        for topic_filter in self._subscriptions:
+            if topic_filter not in subscriptions:
+                self.remove_message_handler(
+                    self._message_handler, topic_filter)
+        self._subscriptions = subscriptions
+
+    def _message_handler(self, aiko, topic, payload_in):
+        """A subscription can have more topics than the filters.  Each
+        payload arrives as bytes, and most of them are text"""
+
+        if not any(topic_filter_match(topic_filter, topic)
+                   for topic_filter in self._filters):
+            return
         try:
             payload_in = payload_in.decode("utf-8")
         except UnicodeDecodeError:
