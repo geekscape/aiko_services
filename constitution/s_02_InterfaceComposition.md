@@ -193,7 +193,7 @@ diffs it against this document.
   the framework's control verb and takes no argument, the clash ADR-025 decision 1 resolved
   for `exit`. The filter identifies a recording until replay needs its own.)*
   *(Approved 2026-12-29, amended 2026-12-30, not in the source yet: `recorder:1` adds
-  `store`, `restore`, `list`, `update` and `redact`, each with `(topic_response, kind, …)`.
+  `add`, `read`, `list`, `update` and `redact`, each with `(topic_response, kind, …)`.
   To start and stop a recording stays `record_start` and `record_stop`. `exit()` ends the
   process, as in `ProcessManager`, and `stop` is denied. The contract is in
   `documentation/concepts/recorder.md`, "Specification". ADR-031.)*

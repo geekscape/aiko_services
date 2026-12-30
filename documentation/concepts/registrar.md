@@ -330,7 +330,7 @@ primary, also after two of them promote themselves.
 | `(add ...)`, `(remove ...)`, `(share ...)` | None |
 | `(history TOPIC_RESPONSE COUNT)` | None |
 | Reply to `history`: `(add TOPIC_PATH NAME PROTOCOL TRANSPORT OWNER (TAG ...) TIME_ADD TIME_REMOVE)` | The two times are UTC, and not monotonic numbers. Each message comes from `generate()` |
-| `(sync history)` on `/out` | New. The history changed after a restore. A client that uses history asks for it again. `registrar:2` clients ignore it |
+| `(sync history)` on `/out` | New. The history changed after a `read`. A client that uses history asks for it again. `registrar:2` clients ignore it |
 | `(primary found TOPIC_PATH VERSION TIME_STARTED)` | `VERSION` is 3 |
 
 ```
@@ -346,7 +346,7 @@ primary, also after two of them promote themselves.
 
 ### Records in the Recorder
 
-The Registrar uses `store` and `restore` with the kind `history`
+The Registrar uses `add` and `read` with the kind `history`
 and the source `registrar` (see the [Recorder](recorder.md) specification).
 
 | Value | Form |
@@ -355,8 +355,8 @@ and the source `registrar` (see the [Recorder](recorder.md) specification).
 | `VALUE` | The complete `(add ...)` message of the `history` reply, as one text |
 
 ```
-(store aiko/robbie/1100/1/store/7 history registrar ((aiko/robbie/1201/1@2026-12-29T01:00:00.000000+00:00 167:(add aiko/robbie/1201/1 camera github.com/geekscape/aiko_services/protocol/actor:0 mqtt pi (ec=true) 2026-12-29T01:00:00.000000+00:00 2026-12-29T03:15:07.100000+00:00))))
-(restore aiko/robbie/1100/1/restore/8 history (registrar) 256 *)
+(add aiko/robbie/1100/1/add/7 history registrar ((aiko/robbie/1201/1@2026-12-29T01:00:00.000000+00:00 167:(add aiko/robbie/1201/1 camera github.com/geekscape/aiko_services/protocol/actor:0 mqtt pi (ec=true) 2026-12-29T01:00:00.000000+00:00 2026-12-29T03:15:07.100000+00:00))))
+(read aiko/robbie/1100/1/read/8 history (registrar) 256 *)
 ```
 
 - *Merge.* The union by `KEY`. A stored record never changes, so repeated, late
@@ -365,9 +365,9 @@ and the source `registrar` (see the [Recorder](recorder.md) specification).
   sent. If not, all the records of that request wait.
 - *A record that does not parse,* is redacted, or has a different number of
   fields is ignored, and counted in the log.
-- *Timeout.* Each request has one. For `store` it is a half of `removal_time`,
-  and for `restore` it is 5 s. A reply that is not complete is the same as no
-  reply. After two `restore` requests with no complete reply, the Registrar
+- *Timeout.* Each request has one. For `add` it is a half of `removal_time`,
+  and for `read` it is 5 s. A reply that is not complete is the same as no
+  reply. After two `read` requests with no complete reply, the Registrar
   logs a warning, and asks again each 60 s while a Recorder is known.
   `history.state` stays `restoring`.
 - *Bound.* 4,096 records in memory, the newest by `TIME_REMOVE`.

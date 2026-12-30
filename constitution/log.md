@@ -9,6 +9,14 @@ pre-publication history is maintained privately.
 ## 2026-12-30
 
 - **Update** — [adr/ADR-031_RecorderStoreAndHistory.md](adr/ADR-031_RecorderStoreAndHistory.md),
+  still a proposal: in decision 2, `add` replaces `store`, and `read` replaces `restore`. The
+  other Interfaces use `add` for an item in a container.
+  [s_02_InterfaceComposition.md](s_02_InterfaceComposition.md): the `Recorder` entry agrees.
+  Directed by the project lead.
+- **Update** — [adr/ADR-031_RecorderStoreAndHistory.md](adr/ADR-031_RecorderStoreAndHistory.md),
+  still a proposal: decision 3 has limits. After the Recorder MVP, a maximum size always applies,
+  and an expiry period is optional. Directed by the project lead.
+- **Update** — [adr/ADR-031_RecorderStoreAndHistory.md](adr/ADR-031_RecorderStoreAndHistory.md),
   still a proposal: decision 2 has five functions, `store`, `restore`, `list`, `update` and
   `redact`, in place of one function `record` with a sub-command. FunctionGate can then allow or
   deny each one. [s_02_InterfaceComposition.md](s_02_InterfaceComposition.md): the `Recorder`
