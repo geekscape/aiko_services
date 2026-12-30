@@ -33,7 +33,7 @@ and integration tests in `tests/integration/`.
 | T3.2 `recorder:1` | `main/recorder.py` | `test_recorder.py`. `test_the_protocol_is_version_1`, `test_the_allow_list`: `exit` is on it and `stop` is not. Only functions that exist are on it. `test_exit_is_a_normal_stop`, `test_record_stop_keeps_the_stored_records` |
 | T3.3 Write and restore | `main/recorder.py` | `test_recorder_restore.py`, new. `test_records_are_there_after_a_start`. `test_the_restore_at_start_has_a_bound`: 8 files at most. `test_low_space_stops_storage_and_starts_it_again`: change `storage_free`. `test_a_disk_fault_does_not_stop_the_recorder`. `test_no_store_operates_as_before`. `test_a_second_recorder_does_not_start`. `test_sigterm_is_a_normal_stop`: the last line is a `stop` mark. `test_a_copy_of_a_store_is_refused`. `test_a_moved_store_operates_after_root_is_changed` |
 | T3.4 Two times | `main/recorder.py` | `test_recorder_restore.py`. `test_the_arrival_time_is_stored`. `test_the_time_of_the_sender_stays_in_the_text`, exactly as it arrived |
-| T3.5 `restore` and `list` | `main/recorder.py`, `main/discovery.py` (one correction) | `test_recorder_requests.py`, new. `test_restore_with_each_limit`, `test_reply_limit_changes_while_it_operates`, `test_a_filter_with_wildcards`, `test_records_that_wait_are_in_the_reply`, `test_list_the_sources`. `test_a_refused_request_gets_item_count_0`: one case for each reason of the contract. `test_discovery.py`: `test_a_response_before_item_count_is_not_a_reply`, `test_a_lost_response_ends_in_the_timeout` |
+| T3.5 `read` and `list` | `main/response.py` (new, the sender and the reader of replies, D36), `main/record_store.py` and its tests (`list()` becomes `read()`, D35), `main/recorder.py`, `main/discovery.py` (one correction) | `test_response.py`, new. `test_the_reader_keeps_the_part_that_arrived`, `test_a_lost_item_count_is_not_an_empty_reply`, `test_a_late_message_is_ignored`. `test_recorder_requests.py`, new. `test_read_with_each_limit`, `test_reply_limit_changes_while_it_operates`, `test_a_filter_with_wildcards`, `test_records_that_wait_are_in_the_reply`, `test_list_the_sources`. `test_a_refused_request_gets_item_count_0`: one case for each reason of the contract. `test_discovery.py`: `test_a_response_before_item_count_is_not_a_reply`, `test_a_lost_response_ends_in_the_timeout` |
 | T3.6 Shared variables | `main/recorder.py` | `test_recorder_restore.py`. `test_each_state`, one case for each value of `storage.state`. `test_a_write_to_a_state_variable_has_no_effect`. `test_a_parameter_out_of_range`. `test_a_value_that_is_not_available_is_absent` |
 | T3.7 Form of a reply | `main/recorder.py` | `test_recorder_requests.py`. `test_difficult_text_in_a_reply`: a colon at the end, quotes, new lines, parentheses, empty. `test_64_records_in_each_message`. `test_one_large_record_is_one_message`. Integration, `test_recorder_mqtt.py`, new: `test_a_receiver_that_stops_for_1_s_gets_4096_records` |
 | T3.8 End marks | `main/recorder.py` | `test_recorder_restore.py`. `test_an_absent_makes_an_ended_mark`. `test_two_processes_with_one_topic_path`. `test_an_absent_of_a_topic_that_is_not_recorded` makes no mark |
@@ -86,7 +86,9 @@ abrupt stop, and shows no `FAULT`.
 
 ## 5. Not in this Epic
 
-- `store`, and the kind `history` (E5)
-- `update` and `redact`, `add`, and `--allow_change` (E6)
+- The function `add`, and the kind `history` (E5)
+- `update` and `redact`, the sub-command `add`, and `--allow_change` (E6)
+- `do_request()`, `ECConsumer`, `ServicesCache` and `ListRequest` do not change
+  to `main/response.py` (section 9, item 26, of the plan)
 - Metrics other than `metrics.pending` and `metrics.not_stored` (E8)
 - A log topic for each Service (E11)

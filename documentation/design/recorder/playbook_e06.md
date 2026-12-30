@@ -13,7 +13,7 @@ after each task.
 
 | Statement | Where |
 |---|---|
-| `RecordStore.list()` already applies `update` and `redact` lines (T2.8) | `main/record_store.py` |
+| `RecordStore.read()`, which was `list()` before E3, already applies `update` and `redact` lines (T2.8) | `main/record_store.py` |
 | The next number is larger than each number in `changes` (T2.4) | `main/record_store.py` |
 | `main/recorder_cli.py` has `-b`, and no sub-command uses the store without it (T3.9) | `main/recorder_cli.py` |
 | The Recorder holds the lock on its store (T3.3) | `main/recorder.py` |

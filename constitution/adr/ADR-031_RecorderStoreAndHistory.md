@@ -22,7 +22,8 @@ last_updated: 2026-12-30
 **Proposal, 2026-12-29.** The project lead made decisions D1 to D28 and approved the plan that
 has them on 2026-12-28 and 2026-12-29. This record waits for its own acceptance (G2). The
 number is claimed in this change. No source code implements it yet. *(Amended 2026-12-30:
-decision 2 has five functions, in place of one function `record` (D34).)*
+decision 2 has five functions, in place of one function `record` (D34), with the names `add` and
+`read` (D35).)*
 
 ## Context
 
@@ -39,7 +40,7 @@ stopped while two secondaries waited, both became the primary, and both stayed t
 1. **One Service keeps the records.** The Recorder stores log records, and the history of other
    Services. A Service that has a history stores it in the Recorder and restores it from there.
    The Registrar is the first one (D5).
-2. **Five functions** use the records: `store`, `restore`, `list`, `update` and `redact` (D34).
+2. **Five functions** use the records: `add`, `read`, `list`, `update` and `redact` (D34, D35).
    The kind of record is an argument, so a new kind needs no new function. Replies use
    `(item_count N)` (D5, D6).
 3. **Storage is permanent.** No record goes away because of its age. When disk space is low,
@@ -64,7 +65,7 @@ stopped while two secondaries waited, both became the primary, and both stayed t
 11. **A command never changes to direct access of the store by itself.** A person gives
     `--bootstrap`, `-b`, for that (D23).
 
-The plan has all of the decisions, D1 to D34, with the work that each one leaves for later.
+The plan has all of the decisions, D1 to D37, with the work that each one leaves for later.
 
 ## Convergence (P4)
 
@@ -87,6 +88,7 @@ The plan has all of the decisions, D1 to D34, with the work that each one leaves
 | JSON on each line | One more form than the bus has. In a measurement it was larger, and slower to write and to read |
 | SQLite first | It comes after the MVP, with the same contract tests. Files are also what StoreForward can send |
 | One function, `record`, with a sub-command | No other Interface has one. FunctionGate allows or denies a function by its name, so it could not deny only `redact` |
+| The names `store` and `restore`, or `create` | In Aiko Services, `add` puts an item in a container, and `create` makes the container. A record is an item |
 | More functions in `Storage` | `Storage` must not know what is in its entries. HyperSpace uses the same Interface |
 | A redact mark with no change to the old bytes | The text stays in the file, and usual tools find it |
 

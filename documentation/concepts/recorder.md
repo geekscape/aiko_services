@@ -240,7 +240,7 @@ of the records on disk, and each shared variable, are in
 needs the project lead's approval.
 
 **Summary.** The Recorder keeps log records on disk, and the history of other
-Services, for example the Registrar. The functions `store`, `restore`, `list`,
+Services, for example the Registrar. The functions `add`, `read`, `list`,
 `update` and `redact` use these records.
 
 ### Requirements
@@ -254,7 +254,7 @@ Services, for example the Registrar. The functions `store`, `restore`, `list`,
 | R5 | Storage is permanent. No record goes away because of its age or the number of records | E2 |
 | R6 | When free disk space is low, storage stops, the Recorder reports it, and recording in memory continues | E3 |
 | R7 | With no store, or with a disk fault, the Recorder operates as `recorder:0` does | E3 |
-| R8 | A client can repeat a `store` request. For the newest 4,096 keys of each history, and for each redacted key, that has no effect. The Recorder loads these keys at its start | E5 |
+| R8 | A client can repeat an `add` request. For the newest 4,096 keys of each history, and for each redacted key, that has no effect. The Recorder loads these keys at its start | E5 |
 | R9 | A redacted text is not in a reply, and not in the files of the store | E6 |
 | R10 | `update` and `redact` from the bus are denied, unless the Recorder runs with `--allow_change` | E6 |
 | R11 | Data from the bus is never evaluated, and never becomes a file name | E2, E3 |
@@ -264,8 +264,8 @@ Services, for example the Registrar. The functions `store`, `restore`, `list`,
 
 | Function | Change from `recorder:0` |
 |---|---|
-| `store(topic_response, kind, source, records)` | New, from E5 |
-| `restore(topic_response, kind, sources, count, duration)` | New, from E3 |
+| `add(topic_response, kind, source, records)` | New, from E5 |
+| `read(topic_response, kind, sources, count, duration)` | New, from E3 |
 | `list(topic_response, kind, sources)` | New, from E3 |
 | `update(topic_response, kind, changes)` | New, from E6. Denied with no `--allow_change` |
 | `redact(topic_response, kind, numbers)` | New, from E6. Denied with no `--allow_change` |
@@ -281,17 +281,17 @@ The allow list (P12) has `set_log_level` and each function except `stop`.
 ### Requests
 
 ```
-(store   TOPIC_RESPONSE KIND SOURCE ((KEY VALUE) ...))
-(restore TOPIC_RESPONSE KIND (SOURCE ...) COUNT DURATION)
-(list    TOPIC_RESPONSE KIND (SOURCE ...))
-(update  TOPIC_RESPONSE KIND ((NUMBER VALUE) ...))
-(redact  TOPIC_RESPONSE KIND (NUMBER ...))
+(add    TOPIC_RESPONSE KIND SOURCE ((KEY VALUE) ...))
+(read   TOPIC_RESPONSE KIND (SOURCE ...) COUNT DURATION)
+(list   TOPIC_RESPONSE KIND (SOURCE ...))
+(update TOPIC_RESPONSE KIND ((NUMBER VALUE) ...))
+(redact TOPIC_RESPONSE KIND (NUMBER ...))
 ```
 
 | Value | Form |
 |---|---|
 | `TOPIC_RESPONSE` | A topic that the client makes for this request only |
-| `KIND` | `log` or `history`. `store` accepts only `history` |
+| `KIND` | `log` or `history`. `add` accepts only `history` |
 | `SOURCE` | For `log`, a log topic. For `history`, the protocol name of the Service that owns it, for example `registrar`. 1 to 256 characters, with no control character and no colon at the end |
 | `(SOURCE ...)` | 1 to 64 sources. `(*)` is all sources. For `log`, each one can be an MQTT topic filter with `+` and `#` |
 | `KEY` | The identity of the record in its source. The same limits as `SOURCE` |
@@ -300,7 +300,7 @@ The allow list (P12) has `set_log_level` and each function except `stop`.
 | `COUNT` | The newest records that agree with the sources, 1 to 65,536, or `*` |
 | `DURATION` | Seconds before now, on the clock of the Recorder, 1 or more, or `*` |
 
-- `store` has 1 to 64 records in one request. `update` and `redact` have 1 to
+- `add` has 1 to 64 records in one request. `update` and `redact` have 1 to
   4,096.
 - If `COUNT` and `DURATION` are both given, the smaller result applies.
   `reply_limit` applies after them.
@@ -312,22 +312,22 @@ usual form that `do_request()` reads.
 
 | Request | Each message after `(item_count N)` |
 |---|---|
-| `restore log` | `(response (SOURCE NUMBER TIME TEXT [FLAG]) ...)` |
-| `restore history` | `(response (SOURCE NUMBER TIME KEY VALUE [FLAG]) ...)` |
+| `read log` | `(response (SOURCE NUMBER TIME TEXT [FLAG]) ...)` |
+| `read history` | `(response (SOURCE NUMBER TIME KEY VALUE [FLAG]) ...)` |
 | `list` | `(response (SOURCE COUNT FIRST_TIME LAST_TIME) ...)` |
-| `store`, `update`, `redact` | One message: `(response (KIND COUNT))` |
+| `add`, `update`, `redact` | One message: `(response (KIND COUNT))` |
 
 - *Order.* Records are oldest first, in the messages and in each message.
 - *Size.* A message has 1 to 64 records. It closes before a record that makes
   it larger than 65,536 characters, but it always has one record.
-- *`COUNT` in the reply to `store`* is the number of records in the request. They
+- *`COUNT` in the reply to `add`* is the number of records in the request. They
   are now all flushed to the disk, or were there already. The Recorder stores
   all of them or refuses the request. For `update` and `redact`, `COUNT` is the
   number of records that the request changed, or that already had this change.
 - *Refused.* The reply is `(item_count 0)`, and the Recorder logs a warning
   with the reason. It refuses a kind that it does not have, and a value that is
   not correct. It also refuses when it has no store, and when the state is
-  `stopped` or `fault`. An empty result of `restore` or `list` is also
+  `stopped` or `fault`. An empty result of `read` or `list` is also
   `(item_count 0)`.
 - *Denied.* FunctionGate denies a function that is not on the allow list. The
   Recorder logs a warning and sends no reply. Thus a client reads the shared
@@ -350,7 +350,7 @@ usual form that `do_request()` reads.
 For `history`, `KEY` is `*` in the last two. A mark does not use one of the
 records of `COUNT`.
 
-A reply to `restore`, and then a reply to `store`:
+A reply to `read`, and then a reply to `add`:
 
 ```
 (item_count 1)
@@ -386,14 +386,15 @@ A client cannot know if the request or the reply was lost.
 
 | Request | What can be true | What the client does |
 |---|---|---|
-| `store` | The records are stored, or not | It keeps the records as not stored, and sends them again. A key that is already stored has no effect (R8) |
-| `restore` from the Registrar | Some records did not arrive | It asks one more time. Then it logs a warning, and asks again each 60 s while a Recorder is known |
-| `restore` from the Dashboard Log page, or from `aiko_recorder read` | The same | It shows the part that arrived, and says that the reply is not complete. The command ends with status 1 |
+| `add` | The records are stored, or not | It keeps the records as not stored, and sends them again. A key that is already stored has no effect (R8) |
+| `read` from the Registrar | Some records did not arrive | It asks one more time. Then it logs a warning, and asks again each 60 s while a Recorder is known |
+| `read` from the Dashboard Log page, or from `aiko_recorder read` | The same | It shows the part that arrived, and says that the reply is not complete. The command ends with status 1 |
 | `list` | The same | The command shows an error, and ends with status 1 |
 | `update`, `redact` | The change is made, or not | The command says that the result is not known, and ends with status 1. The person repeats the command. The same change again has no effect |
 
 `do_request()` discards the part that arrived. Thus the Log page and
-`aiko_recorder read` collect the messages themselves.
+`aiko_recorder read` use the reader of `main/response.py`, which keeps that
+part. E3 makes it.
 
 ### Command line
 
