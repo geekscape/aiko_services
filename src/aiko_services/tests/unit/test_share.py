@@ -309,3 +309,55 @@ def test_an_error_in_a_handler_does_not_stop_the_publication(monkeypatch):
     from aiko_services.main import share as share_module
     assert ("consumer/in", "(update size 5)") in  \
         share_module.aiko.message.published
+
+# Keys that have a dot ----------------------------------------------------- #
+
+def test_the_name_of_an_item():
+    from aiko_services.main.share import _ec_parse_item_path
+
+    for keys, name in (
+        (("lifecycle",), "lifecycle"), (("metrics", "cpu"), "metrics.cpu"),
+        (("a", "h.lan/1/0/log"), "a.h%2Elan/1/0/log"),
+        (("a.b", "c.d"), "a%2Eb.c%2Ed"), (("a", "50%"), "a.50%"),
+        (("a", "%2E"), "a.%252E"), (("a", "%25"), "a.%2525"),
+        (("a", "%252E."), "a.%25252E%2E"), (("a", 1), "a.1")):
+        assert aiko.ec_item_name(*keys) == name
+        assert _ec_parse_item_path(name) == [str(key) for key in keys]
+
+def test_a_key_with_a_dot_arrives_at_a_consumer(monkeypatch):
+    """The snapshot, each change, and the filter"""
+
+    from aiko_services.main import share as share_module
+
+    key = "aikotest/host.example.lan/1/0/log"
+    name = aiko.ec_item_name("lru_cache", key)
+    fake_message = _FakeMessage()
+    monkeypatch.setattr(share_module.aiko, "message", fake_message)
+    actor = _make_actor("t_share_dots")
+    producer = actor.ec_producer
+    cache = {}
+    consumer = aiko.ECConsumer(actor, 0, cache, f"{actor.topic_path}/control")
+
+    def caches():
+        for topic, payload in fake_message.published:
+            if topic == "consumer/in":
+                consumer._consumer_handler(None, topic, payload)
+        fake_message.published.clear()
+        return cache.get("lru_cache")
+
+    producer.update(name, "one")
+    assert actor.share["lru_cache"] == {key: "one"}
+    assert producer.get(name) == "one"
+    producer._synchronize("consumer/in", ["lru_cache"])
+    assert caches() == {key: "one"}
+    cache.clear()
+    producer._synchronize("consumer/in", [name])
+    assert caches() == {key: "one"}
+
+    producer.leases["consumer/in"] = _FakeLease("consumer/in")
+    producer.update(name, "two")
+    assert caches() == {key: "two"}
+    producer.remove(name)
+    assert caches() == {}
+    assert actor.share["lru_cache"] == {}
+    consumer.terminate()

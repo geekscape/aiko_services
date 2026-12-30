@@ -43,7 +43,7 @@ from .event import (
     terminate
 )
 
-from .process import aiko, process_create
+from .process import MESSAGE_IGNORED, aiko, process_create
 
 from .lease import Lease
 
@@ -60,7 +60,7 @@ from .proxy import ProxyAllMethods, is_callable, proxy_trace
 from .share import (
     ECCache, ECCacheImpl,
     ECConsumer, ECConsumerImpl, PROTOCOL_EC_CONSUMER,
-    ECProducer, ECProducerImpl, PROTOCOL_EC_PRODUCER,
+    ECProducer, ECProducerImpl, PROTOCOL_EC_PRODUCER, ec_item_name,
     services_cache_create_singleton, services_cache_delete
 )
 

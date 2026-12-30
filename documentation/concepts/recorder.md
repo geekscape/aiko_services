@@ -117,9 +117,8 @@ advice. The exit status is 0, 1 or 2, for a script or a monitor.
   space, and `metrics.not_stored` counts the records.
 - *One Recorder for each store.* A second one does not start. To run
   one Recorder for each site is sufficient.
-- *A host name with dots.* Records of `host.example.lan` are stored, but are
-  not in the shared state, because the name of a shared variable has two parts
-  at most.
+- *A host name with dots.* In the name of a shared variable, each dot of a
+  topic is `%2E`. The topic itself does not change.
 
 ### The Dashboard page
 
@@ -165,6 +164,8 @@ mosquitto_pub -t <topic_path>/in -m "(record_start aiko/+/+/+/out)"
 - Two filters can agree with one message. It is recorded one time. The Recorder
   joins filters that overlap into one wider subscription, and ignores a
   message that agrees with none of its filters.
+  `metrics.messages_ignored`, compared with `metrics.messages_received`, shows
+  if that subscription is too wide.
 - Deny by default (P12, ADR-023): only these functions and `set_log_level` are
   allowed. `stop` is refused.
 

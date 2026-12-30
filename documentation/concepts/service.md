@@ -129,6 +129,9 @@ namespace/hostname/process_id/service_id            # topic_path
 └── .../state       # shared state changes (ECProducer publishes here)
 ```
 
+With `register_service=False` there is no topic path, and each of these topics
+is `None`. The Service then subscribes to nothing, so no client can call it.
+
 **The descriptive data structures:**
 
 ```python

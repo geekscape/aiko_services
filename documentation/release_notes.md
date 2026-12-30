@@ -287,6 +287,12 @@ sections are.
   than 3 s, that starts an action.  The default action halts the
   Raspberry Pi cleanly.  The command is *aiko_whisplay*
 
+* *ec_item_name()* makes the name of a shared item from its keys.  A key can
+  thus have a full stop, for example a topic path with a long host name
+
+* *aiko.process.message_counts* counts the messages that a process received,
+  handled and ignored.  The Recorder shows the counts as metrics
+
 * The Recorder works and has tests: the *aiko_recorder* command, filters,
   dispatch that denies by default, and each record published as it
   arrived
@@ -543,6 +549,14 @@ first item below).  For Python code:
   *documentation/design/store_forward/mqtt_connection_fault_check.md*
 
 ### Bug Fixes
+
+* Security: an Actor that is not registered subscribed to the topic
+  *None/in*, so each MQTT client could call its functions.  A message could
+  remove entries from the Storage of HyperSpace.  Such an Actor now
+  subscribes to nothing
+
+* When an *ECProducer* handler refused the value of a client, consumers kept
+  the refused value.  They now get the correction last
 
 * *EventList.reset()* keeps the timer list in time order.  Before, it
   restarted each timer from now but did not sort the list again, and

@@ -388,7 +388,8 @@ after a client writes to it. Numbers arrive as text when a client writes them.
 | `storage.lost` | State | Number of absent records that File found | `0` |
 | `allow_change` | State | `true` with `--allow_change`, if not `false`. From E6 | `false` |
 | `registrar` | State | Topic path of the primary that it follows | `aiko/robbie/1100/1` |
-| `filters`, `lru_cache.TOPIC` | State | As today | |
+| `filters`, `lru_cache.TOPIC` | State | As today. Each `.` in `TOPIC` is `%2E` | |
+| `metrics.messages_received`, `metrics.messages_handled`, `metrics.messages_ignored` | Counter | Messages of the process, from its start. `received` is the sum of the other two | `884210` |
 | `metrics.pending` | Progress | Records that wait to go to disk | `14` |
 | `metrics.records`, `metrics.received_b`, `metrics.stored`, `metrics.stored_b`, `metrics.not_stored`, `metrics.evicted`, `metrics.denied`, `metrics.errors` | Counter | An integer, 0 or more, from the start of the process | `884210` |
 | `metrics.topics`, `metrics.store_b`, `metrics.store_free_b`, `metrics.loop_delay_ms` | Gauge | A number | `96` |
@@ -407,7 +408,8 @@ after a client writes to it. Numbers arrive as text when a client writes them.
 | `fault` | A write or a flush failed. It returns to `storing` after a flush succeeds |
 
 E3 makes the Parameters, except `metrics_period`, and the state.
-`metrics.pending` and `metrics.not_stored` are also from E3. E8 makes the other
+`metrics.pending`, `metrics.not_stored` and the three counts of messages are
+also from E3. E8 makes the other
 metrics, and T8.1 adds the mapping to OpenTelemetry.
 
 ### 6.2 Registrar (E5)

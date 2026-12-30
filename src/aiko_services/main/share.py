@@ -74,6 +74,7 @@
 from abc import ABCMeta, abstractmethod
 import click
 import os
+import re
 
 from aiko_services.main import *
 from aiko_services.main.utilities import *
@@ -81,7 +82,7 @@ from aiko_services.main.utilities import *
 __all__ = [
     "ECCache", "ECCacheImpl",
     "ECConsumer", "ECConsumerImpl", "PROTOCOL_EC_CONSUMER",
-    "ECProducer", "ECProducerImpl", "PROTOCOL_EC_PRODUCER",
+    "ECProducer", "ECProducerImpl", "PROTOCOL_EC_PRODUCER", "ec_item_name",
     "services_cache_create_singleton", "services_cache_delete"
 ]
 
@@ -140,11 +141,29 @@ def _ec_modify_item(items, item_path, modify_operation, create_path=False):
             items[item_key] = nested_items
             _ec_modify_item(nested_items, item_path_tail, modify_operation)
 
+# The "." between two keys of an item name is not part of a key.  A key can
+# have one, for example a topic path with a host name, so it is "%2E" in an
+# item name.  A "%" stays as it is, but for one that would then be read
+# incorrectly.  Each other name is thus the same as before
+
+_RE_KEY_ESCAPE = re.compile(r"\.|%(?=2E|25)")
+_RE_KEY_ESCAPED = re.compile(r"%2E|%25")
+
+def ec_item_name(*keys):
+    """The name of a shared item from its keys, which can have any text:
+    ec_item_name("lru_cache", topic)"""
+
+    return ".".join(_RE_KEY_ESCAPE.sub(
+        lambda match: "%2E" if match[0] == "." else "%25", str(key))
+            for key in keys)
+
 def _ec_parse_item_path(name):
-   item_path = name.split(".")
-   if len(item_path) > 2:
-       raise ValueError(f'EC "share" dictionary depth maximum is 2: {name}')
-   return item_path
+    item_path = name.split(".")
+    if len(item_path) > 2:
+        raise ValueError(f'EC "share" dictionary depth maximum is 2: {name}')
+    return [_RE_KEY_ESCAPED.sub(
+        lambda match: "." if match[0] == "%2E" else "%", key)
+            for key in item_path]
 
 def _ec_remove_item(share, item_path):
     def remove_item(items, item_key):
@@ -162,10 +181,10 @@ def _flatten_dictionary(dictionary):
     for item_name, item in dictionary.items():
         if isinstance(item, dict):
             for subitem_name, subitem in item.items():
-                name = f"{item_name}.{subitem_name}"
+                name = ec_item_name(item_name, subitem_name)
                 result.append((name, subitem))
         else:
-            result.append((item_name, item))
+            result.append((ec_item_name(item_name), item))
     return result
 
 # --------------------------------------------------------------------------- #
@@ -375,7 +394,7 @@ class ECProducerImpl(ECProducer):
                 if filtered_item != {}:
                     share[item_name] = filtered_item
             else:
-                item_path_str = ".".join(item_path)
+                item_path_str = ec_item_name(*item_path)
                 if self._filter_compare(filter, item_path_str):
                     share[item_name] = item
         return share

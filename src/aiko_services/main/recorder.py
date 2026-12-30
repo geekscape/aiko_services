@@ -101,9 +101,11 @@ REPORT_PERIOD = 60.0     # seconds, at least, between equal storage reports
 # Each topic has "lru_cache.TOPIC" too
 CONTAINERS = ("lru_cache", "metrics", "storage")
 STATES = frozenset((
-    "filters", "metrics.evicted", "metrics.not_stored", "metrics.pending",
-    "metrics.records", "metrics.topics", "registrar", "storage.damaged",
-    "storage.lost", "storage.state", "storage.url"))
+    "filters", "metrics.evicted", "metrics.messages_handled",
+    "metrics.messages_ignored", "metrics.messages_received",
+    "metrics.not_stored", "metrics.pending", "metrics.records",
+    "metrics.topics", "registrar", "storage.damaged", "storage.lost",
+    "storage.state", "storage.url"))
 
 COUNT_MAXIMUM = 65_536   # records that a request can ask for
 SOURCES_MAXIMUM = 64     # in one request
@@ -286,7 +288,8 @@ class RecorderImpl(Recorder):
             names = [item_name]
             if item_name in CONTAINERS:
                 self.ec_producer.remove(item_name)     # it can be one value
-                topics = [f"lru_cache.{topic}" for topic in self.lru_cache]
+                topics = [ec_item_name("lru_cache", topic)
+                          for topic in self.lru_cache]
                 names = [name for name in sorted([*STATES, *topics])
                          if name.startswith(f"{item_name}.")]
             for name in names:
@@ -306,11 +309,14 @@ class RecorderImpl(Recorder):
         """The value in force of a shared variable that only the Recorder
         changes, or None.  It is called for each record"""
 
-        container, _, topic = name.partition(".")
-        if container == "lru_cache":           # get() makes a topic newer
-            records = self.lru_cache.lru_cache.get(topic)
-            return self._record_text(records[-1])  \
-                if records and "." not in topic else None
+        if name.startswith("lru_cache."):
+            for topic in reversed(self.lru_cache.lru_cache):   # newest first
+                if ec_item_name("lru_cache", topic) == name:
+                    records = self.lru_cache.lru_cache[topic]
+                    return self._record_text(records[-1]) if records else None
+            return None
+        if name.startswith("metrics.messages_"):
+            return aiko.process.message_counts[name.rpartition("_")[2]]
         if name == "metrics.pending":
             if self._storage_state == "none":
                 return None
@@ -409,8 +415,7 @@ class RecorderImpl(Recorder):
         """Remove an evicted topic's shared state, or a consumer keeps its
         last log record for ever"""
 
-        if "." not in topic:
-            self.ec_producer.remove(f"lru_cache.{topic}")
+        self.ec_producer.remove(ec_item_name("lru_cache", topic))
         self._evicted += 1
         self.ec_producer.update("metrics.evicted", self._evicted)
 
@@ -441,11 +446,12 @@ class RecorderImpl(Recorder):
         """A subscription can have more topics than the filters.  Each
         payload arrives as bytes, and most of them are text"""
 
-        if topic.endswith("/0/state") and payload_in == b"(absent)":
+        is_state = topic.endswith("/0/state") and payload_in == b"(absent)"
+        if is_state:
             self._process_ended(topic.removesuffix("0/state"))
         if not any(topic_filter_match(topic_filter, topic)
                    for topic_filter in self._filters):
-            return
+            return None if is_state else MESSAGE_IGNORED
         try:
             payload_in = payload_in.decode("utf-8")
         except UnicodeDecodeError:
@@ -477,14 +483,8 @@ class RecorderImpl(Recorder):
         self.ec_producer.update("metrics.records", self._records)
 
     def _publish_newest(self, topic, payload):
-        """The name of a shared variable has two parts at most, and a dot is
-        between them.  A host name can have dots, and an error here is a new
-        log record of this Recorder: it would record that one, and so on.
-        The records of such a topic are in the store and in memory"""
-
-        if "." not in topic:
-            self.ec_producer.update(
-                f"lru_cache.{topic}", self._record_text(payload))
+        self.ec_producer.update(
+            ec_item_name("lru_cache", topic), self._record_text(payload))
 
 # Store: Recorder plan, sections 4.2, "Store", and 4.15, "Damage and abrupt
 # stops"
@@ -657,7 +657,9 @@ class RecorderImpl(Recorder):
     def _publish_timer(self):
         """Publish each state that changed, at most one time each second"""
 
-        for name in ("registrar", "metrics.pending", "metrics.not_stored",
+        for name in ("registrar", "metrics.messages_handled",
+                     "metrics.messages_ignored", "metrics.messages_received",
+                     "metrics.pending", "metrics.not_stored",
                      "storage.damaged", "storage.lost"):
             value = self._state_of(name)
             if self.ec_producer.get(name) != value:

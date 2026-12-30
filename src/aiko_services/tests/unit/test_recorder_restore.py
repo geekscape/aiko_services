@@ -20,6 +20,7 @@ import time
 import pytest
 
 import aiko_services as aiko
+from aiko_services.main import MESSAGE_IGNORED, ec_item_name
 from aiko_services.main import record_store as record_store_module
 from aiko_services.main import recorder as recorder_module
 from aiko_services.main.record_store import read_line
@@ -178,19 +179,42 @@ def test_only_log_topics_go_to_the_store(start):
 
 def test_a_topic_with_a_dot(start):
     """A host name can have dots, and the name of a shared variable has two
-    parts at most.  An error is a new log record, which is recorded too"""
+    parts at most, so a dot in the topic is "%2E" there"""
 
     topic = "aikotest/host.example.lan/1/0/log"
     actor = start(lru_cache_size=1)
     actor.ec_producer = aiko.compose_instance(
         aiko.ECProducerImpl, aiko.ec_producer_args(actor, actor.share))
+    actor.ec_producer.add_handler(actor._ec_producer_change_handler)
     deliver(actor, topic, "one", "two")
+    assert actor.share["lru_cache"] == {topic: "two"}
+    actor.ec_producer.update(ec_item_name("lru_cache", topic), "x")
+    assert actor.share["lru_cache"] == {topic: "two"}
     deliver(actor, A, "three")                       # it evicts the topic
 
     assert list(actor.share["lru_cache"]) == [A]
     assert actor.share["metrics"]["records"] == 3
     assert [record.payload for record in actor._store.read("log")] ==  \
         ["one", "two", "three"]
+
+def test_a_message_that_no_filter_matches_is_ignored(start):
+    """A joined subscription can be wider than the filters"""
+
+    actor = start()
+    for topic, payload, expected in (
+        (A, "text", None), ("aikotest/host/1/0/out", "text", MESSAGE_IGNORED),
+        ("aikotest/host/9/0/state", "(absent)", None),
+        ("aikotest/host/9/0/state", "(other)", MESSAGE_IGNORED)):
+        assert actor._message_handler(
+            aiko.aiko, topic, payload.encode()) == expected
+
+    before = actor._state_of("metrics.messages_ignored")
+    aiko.aiko.process.message_counts["ignored"] += 1
+    try:
+        actor._publish_timer()
+        assert actor.share["metrics"]["messages_ignored"] == before + 1
+    finally:
+        aiko.aiko.process.message_counts["ignored"] -= 1
 
 def test_low_space_stops_storage_and_starts_it_again(start, disk):
     actor = start()
@@ -591,7 +615,8 @@ def test_a_value_that_is_not_available_is_absent(start):
     actor = start(store=False)
     actor._publish_timer()
     assert actor.share["storage"] == {"state": "none"}
-    assert sorted(actor.share["metrics"]) == ["evicted", "records", "topics"]
+    assert sorted(actor.share["metrics"]) == ["evicted", "messages_handled",
+        "messages_ignored", "messages_received", "records", "topics"]
     assert "registrar" not in actor.share
 
     actor = start()

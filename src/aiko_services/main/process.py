@@ -76,9 +76,14 @@ from aiko_services.main import *
 from aiko_services.main.message import *
 from aiko_services.main.utilities import *
 
-__all__ = ["aiko", "process_create"]
+__all__ = ["MESSAGE_IGNORED", "aiko", "process_create"]
 
 _VERSION = 0
+
+# A message handler returns this for a message that it does not use, for
+# example because its subscription is wider than what it needs.  It only
+# changes the count.  Each other true value stops the handlers that follow
+MESSAGE_IGNORED = "message_ignored"
 
 # Environment variable names
 _AIKO_LOG_LEVEL_MESSAGE = "AIKO_LOG_LEVEL_MESSAGE"
@@ -151,6 +156,9 @@ class ProcessImplementation(ProcessData):
         self._message_handlers_binary_topics = {}
         self._message_handlers_wildcard_topics = []
         self._registrar_absent_terminate = False
+    # "received" is all messages that the subscriptions of this process gave.
+    # Each one is then "handled" by one handler or more, or "ignored"
+        self.message_counts = {"received": 0, "handled": 0, "ignored": 0}
         self._services = {}
         self._services_lock = Lock(f"{__name__}._services", _LOGGER_PROCESS)
 
@@ -297,8 +305,15 @@ class ProcessImplementation(ProcessData):
             print(traceback.format_exc())
 
     def on_message_queue_handler(self, message, _):
-        topic = message.topic
-        payload_in = message.payload
+        handled = False
+        self.message_counts["received"] += 1
+        try:
+            handled = self._message_dispatch(message.topic, message.payload)
+        finally:
+            self.message_counts["handled" if handled else "ignored"] += 1
+
+    def _message_dispatch(self, topic, payload_in):
+        """True if a handler used the message"""
 
         if _LOGGER_MESSAGE.isEnabledFor(DEBUG):  # Don't expand debug message
             _LOGGER_MESSAGE.debug(f"Message: {topic}: {payload_in}")
@@ -323,17 +338,23 @@ class ProcessImplementation(ProcessData):
                 _LOGGER_PROCESS.warning(
                     f"Message ignored, because it is not UTF-8 text: {topic}")
 
+        handled = False
         for message_handler, binary in message_handlers.items():
             if payload_text is None and not binary:
                 continue
             try:
                 payload = payload_in if binary else payload_text
-                if message_handler(aiko, topic, payload):
-                    return
+                result = message_handler(aiko, topic, payload)
+                if result == MESSAGE_IGNORED:
+                    continue
+                handled = True
+                if result:
+                    break
             except Exception as exception:  # REVIEW
                 payload_out = traceback.format_exc()
                 print(payload_out)
                 aiko.message.publish(aiko.topic_log, payload_out)
+        return handled
 
     def on_mqtt_state_change(self, mqtt_state):
         try:
