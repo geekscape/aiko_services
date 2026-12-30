@@ -192,7 +192,8 @@ class RecorderImpl(Recorder):
         if topic_path_filter in self._filters:
             return                              # already recording it
         self._filters.append(topic_path_filter)
-        self.add_message_handler(self.recorder_handler, topic_path_filter)
+        self.add_message_handler(
+            self._message_handler, topic_path_filter, binary=True)
         self.ec_producer.update("filters", list(self._filters))
         self.logger.info(f"Record: {topic_path_filter}")
 
@@ -204,7 +205,7 @@ class RecorderImpl(Recorder):
             return
         self._filters.remove(topic_path_filter)
         self.remove_message_handler(
-            self.recorder_handler, topic_path_filter)
+            self._message_handler, topic_path_filter)
         self.ec_producer.update("filters", list(self._filters))
         self.logger.info(f"Record stop: {topic_path_filter}")
 
@@ -218,6 +219,15 @@ class RecorderImpl(Recorder):
 
     def _publish_metrics(self):
         self.ec_producer.update("metrics.topics", len(self.lru_cache))
+
+    def _message_handler(self, aiko, topic, payload_in):
+        """Each payload arrives as bytes, and most of them are text"""
+
+        try:
+            payload_in = payload_in.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        self.recorder_handler(aiko, topic, payload_in)
 
     def recorder_handler(self, aiko, topic, payload_in):
         ring_buffer = self.lru_cache.get(topic)
@@ -236,12 +246,20 @@ class RecorderImpl(Recorder):
     # non-breaking space a length prefix, and parse() returns it exactly.
     # Measured over ten awkward records, and the tests hold that
         ring_buffer.append(payload_in)
-        self.ec_producer.update(f"lru_cache.{topic}", payload_in)
+        self.ec_producer.update(
+            f"lru_cache.{topic}", self._record_text(payload_in))
         self._records += 1
         self.ec_producer.update("metrics.records", self._records)
 
+    def _record_text(self, payload):
+        """The shared state has text only, and bytes can be large"""
+
+        return payload if isinstance(payload, str)  \
+            else f"binary: {len(payload)} bytes"
+
     def get_records(self, topic):
-        """The ring buffer of one topic, oldest first.  A local read: the
+        """The ring buffer of one topic, oldest first.  A record that is not
+        text is bytes, as it arrived.  A local read: the
         shared state carries only the newest record of each topic, until
         the To Do above is settled"""
 

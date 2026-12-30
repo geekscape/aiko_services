@@ -369,27 +369,46 @@ def test_a_cache_size_below_one_is_refused():
 
 # Overlapping filters ----------------------------------------------------- #
 
-def test_overlapping_filters_store_a_record_one_time(recorder, monkeypatch):
-    """One message that agrees with three filters is one record, also after
-    one of the filters is removed.  An MQTT server can send a copy for each
-    subscription: this test is for one copy"""
+@pytest.fixture
+def process(monkeypatch):
+    """A process of its own, which delivers a message as the event loop does"""
 
     process = ProcessImplementation()
-    monkeypatch.setattr(aiko.process, "add_message_handler",
-        process.add_message_handler)
-    monkeypatch.setattr(aiko.process, "remove_message_handler",
-        process.remove_message_handler)
+    for name in ("add_message_handler", "remove_message_handler"):
+        monkeypatch.setattr(aiko.process, name, getattr(process, name))
+    return process
+
+def send_to(process, topic, payload):
+    process.on_message_queue_handler(
+        SimpleNamespace(topic=topic, payload=payload), "message")
+
+def test_overlapping_filters_store_a_record_one_time(recorder, process):
+    """One message that agrees with three filters is one record, also after
+    one of the filters is removed"""
+
     actor = recorder()
     actor.record_start("aiko/+/+/+/log")
     actor.record_start("aiko/host/+/+/log")
 
-    def send(text):
-        message = SimpleNamespace(topic=TOPIC, payload=text.encode())
-        process.on_message_queue_handler(message, "message")
-
-    send("first")
+    send_to(process, TOPIC, b"first")
     actor.record_stop("aiko/host/+/+/log")
-    send("second")
+    send_to(process, TOPIC, b"second")
 
     assert actor.get_records(TOPIC) == ["first", "second"]
     assert actor.share["metrics"]["records"] == 2
+
+# A payload that is not text ---------------------------------------------- #
+
+@pytest.mark.parametrize("topic_filter", [TOPIC, "aiko/+/+/+/log"])
+def test_a_payload_that_is_not_text_is_a_record(
+    recorder, process, topic_filter):
+
+    actor = recorder()
+    actor.record_start(topic_filter)
+
+    send_to(process, TOPIC, b"\xff\xfe\x00")
+    assert actor.share["lru_cache"][TOPIC] == "binary: 3 bytes"
+    send_to(process, TOPIC, "clé".encode())
+
+    assert actor.get_records(TOPIC) == [b"\xff\xfe\x00", "clé"]
+    assert actor.share["lru_cache"][TOPIC] == "clé"

@@ -13,6 +13,7 @@ from collections import namedtuple
 
 import pytest
 
+from aiko_services.main import process as process_module
 from aiko_services.main.process import ProcessData, ProcessImplementation
 
 BYTES = b"\xff\xfe\x00"                      # not UTF-8 text
@@ -180,3 +181,63 @@ def test_a_handler_that_returns_true_ends_the_dispatch(process):
     deliver(process, TOPIC)
 
     assert (first.payloads, second.payloads) == (["text"], [])
+
+# A payload that is not text ---------------------------------------------- #
+
+@pytest.fixture
+def warnings(monkeypatch):
+    texts = []
+    monkeypatch.setattr(process_module._LOGGER_PROCESS, "warning",
+        lambda text, *_: texts.append(text))
+    return texts
+
+@pytest.mark.parametrize("topic", [TOPIC, WILDCARD])
+def test_a_payload_that_is_not_text_is_ignored(process, warnings, topic):
+    """An exception here ends the event loop, and thus the process"""
+
+    handler = Handler()
+    process.add_message_handler(handler.handle, topic)
+
+    deliver(process, TOPIC, BYTES)
+    deliver(process, TOPIC)
+
+    assert handler.payloads == ["text"]
+    assert len(warnings) == 1 and TOPIC in warnings[0]
+
+@pytest.mark.parametrize("topic", [TOPIC, WILDCARD, WILDCARD_ALL])
+def test_a_binary_handler_gets_the_original_bytes(process, warnings, topic):
+    handler = Handler()
+    process.add_message_handler(handler.handle, topic, binary=True)
+
+    deliver(process, TOPIC, BYTES)
+    deliver(process, TOPIC)
+
+    assert handler.payloads == [BYTES, b"text"]
+    assert warnings == []
+
+def test_each_handler_gets_the_form_of_its_own_topic(process, warnings):
+    binary, text = Handler(), Handler()
+    process.add_message_handler(binary.handle, TOPIC, binary=True)
+    process.add_message_handler(text.handle, WILDCARD)
+
+    deliver(process, TOPIC)
+    deliver(process, TOPIC, BYTES)
+
+    assert binary.payloads == [b"text", BYTES]
+    assert text.payloads == ["text"]
+    assert len(warnings) == 1
+
+@pytest.mark.parametrize("binary_first", [False, True])
+def test_two_handlers_of_one_topic_get_their_own_form(process, binary_first):
+    binary, text = Handler(), Handler()
+    for is_binary in (binary_first, not binary_first):
+        process.add_message_handler(
+            (binary if is_binary else text).handle, TOPIC, binary=is_binary)
+
+    deliver(process, TOPIC)
+    assert (binary.payloads, text.payloads) == ([b"text"], ["text"])
+
+    process.remove_message_handler(binary.handle, TOPIC)
+    process.add_message_handler(binary.handle, TOPIC)
+    deliver(process, TOPIC)
+    assert (binary.payloads[1:], text.payloads[1:]) == (["text"], ["text"])

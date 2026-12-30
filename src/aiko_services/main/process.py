@@ -213,18 +213,23 @@ class ProcessImplementation(ProcessData):
     def add_message_handler(self, message_handler, topic, binary=False):
         if not topic in self._message_handlers:
             self._message_handlers[topic] = []
-            if binary:
-                self._message_handlers_binary_topics[topic] = True
             if ("#" in topic) or ("+" in topic):
                 self._message_handlers_wildcard_topics.append(topic)
             if aiko.message:
                 aiko.message.subscribe(topic)
         self._message_handlers[topic].append(message_handler)
+        if binary:
+            self._message_handlers_binary_topics.setdefault(
+                topic, []).append(message_handler)
 
     def remove_message_handler(self, message_handler, topic):
         if topic in self._message_handlers:
             if message_handler in self._message_handlers[topic]:
                 self._message_handlers[topic].remove(message_handler)
+                binary_handlers =  \
+                    self._message_handlers_binary_topics.get(topic, [])
+                if message_handler in binary_handlers:
+                    binary_handlers.remove(message_handler)
             if len(self._message_handlers[topic]) == 0:
                 del self._message_handlers[topic]
                 if topic in self._message_handlers_binary_topics:
@@ -295,29 +300,35 @@ class ProcessImplementation(ProcessData):
         topic = message.topic
         payload_in = message.payload
 
-    # A handler that has several matching topics is called one time
-        message_handler_list = []
-        topics_matched = self.topic_matcher(topic, self._message_handlers)
-        for topic_match in topics_matched:
-            message_handler_list.extend([message_handler
-                for message_handler in self._message_handlers[topic_match]
-                if message_handler not in message_handler_list])
-
-    # A message can arrive after its last handler was removed.  Don't decode
-    # the payload, because it may be binary
-        if not message_handler_list:
-            if _LOGGER_MESSAGE.isEnabledFor(DEBUG):
-                _LOGGER_MESSAGE.debug(f"No handler: {topic}: {payload_in}")
-            return
-
-        if topic not in self._message_handlers_binary_topics:
-            payload_in = payload_in.decode("utf-8")
         if _LOGGER_MESSAGE.isEnabledFor(DEBUG):  # Don't expand debug message
             _LOGGER_MESSAGE.debug(f"Message: {topic}: {payload_in}")
 
-        for message_handler in message_handler_list:
+    # A handler that has several matching topics is called one time.  There
+    # may be none, when a message arrives after its handler was removed
+        message_handlers = {}                    # message_handler: binary
+        topics_matched = self.topic_matcher(topic, self._message_handlers)
+        for topic_match in topics_matched:
+            binary_handlers =  \
+                self._message_handlers_binary_topics.get(topic_match, [])
+            for message_handler in self._message_handlers[topic_match]:
+                message_handlers.setdefault(
+                    message_handler, message_handler in binary_handlers)
+
+    # Any client can send any bytes.  An exception here ends the event loop
+        payload_text = None
+        if not all(message_handlers.values()):
             try:
-                if message_handler(aiko, topic, payload_in):
+                payload_text = payload_in.decode("utf-8")
+            except UnicodeDecodeError:
+                _LOGGER_PROCESS.warning(
+                    f"Message ignored, because it is not UTF-8 text: {topic}")
+
+        for message_handler, binary in message_handlers.items():
+            if payload_text is None and not binary:
+                continue
+            try:
+                payload = payload_in if binary else payload_text
+                if message_handler(aiko, topic, payload):
                     return
             except Exception as exception:  # REVIEW
                 payload_out = traceback.format_exc()
