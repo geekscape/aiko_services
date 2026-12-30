@@ -275,7 +275,7 @@ def do_request(
     timeout=None, timeout_handler=None):
 
     timeout = _get_timeout(timeout)
-    item_count = 0
+    item_count = None    # until "(item_count N)" arrives, no reply is complete
     items_received = 0
     response = []
     finished = False
@@ -298,6 +298,8 @@ def do_request(
             item_count = int(arguments[0])
             items_received = 0
             response = []
+        elif item_count is None:
+            return
         elif command == "response" and items_received < item_count:
             response.append(arguments)
             items_received += 1

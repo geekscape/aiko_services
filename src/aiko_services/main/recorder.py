@@ -19,8 +19,8 @@
 # ~~~~~
 # aiko_recorder [--lru_cache_size N] [--ring_buffer_size N]
 #               [--store STORAGE_URL | --no_store]
-#               [--write_period SECONDS] [--storage_free PERCENT]
-#               [TOPIC_FILTER]
+#               [--reply_limit N] [--write_period SECONDS]
+#               [--storage_free PERCENT] [TOPIC_FILTER]
 #
 # Where TOPIC_FILTER defaults to "<namespace>/+/+/+/log"
 # and   STORAGE_URL  defaults to "file:~/.aiko_services/recorder/<namespace>/"
@@ -56,17 +56,23 @@
 
 import click
 from abc import abstractmethod
+import base64
 from collections import deque
+from datetime import datetime, timedelta, timezone
 import functools
+import math
 import os
 import shutil
 import signal
 import time
+import unicodedata
 
 from aiko_services.main import *
 from aiko_services.main.record_store import (
-    FLAG_REDACTED, RecordStoreFileImpl, lock_store, record_store_args
+    FLAG_ABRUPT, FLAG_BINARY, FLAG_ENDED, FLAG_REDACTED, KINDS, NAME_SIZE,
+    RecordStoreFileImpl, lock_store, record_store_args
 )
+from aiko_services.main.response import check_topic_response, send_response
 from aiko_services.main.storage import StorageFileImpl
 from aiko_services.main.utilities import *
 
@@ -81,6 +87,7 @@ SERVICE_TYPE = "recorder"
 PROTOCOL = f"{SERVICE_PROTOCOL_AIKO}/{SERVICE_TYPE}:{_VERSION}"
 
 LRU_CACHE_SIZE = 128     # topics held at once
+REPLY_LIMIT = 4096       # records in one reply
 RING_BUFFER_SIZE = 128   # log records held for each topic
 STORAGE_FREE = 10        # percent: storage stops when less space is free
 WRITE_PERIOD = 1.0       # seconds between writes to the disk
@@ -88,6 +95,15 @@ WRITE_PERIOD = 1.0       # seconds between writes to the disk
 RESTORE_FILES = 8        # read by a start, to fill the ring buffers
 PUBLISH_PERIOD = 1.0     # seconds, at least, between values of a counter
 REPORT_PERIOD = 60.0     # seconds, at least, between equal storage reports
+
+COUNT_MAXIMUM = 65_536   # records that a request can ask for
+SOURCES_MAXIMUM = 64     # in one request
+
+# The text of a reply for a record that has no text of its own
+FLAG_TEXTS = {
+    FLAG_ABRUPT: "abrupt stop", FLAG_ENDED: "process ended",
+    FLAG_REDACTED: "[redacted]"
+}
 
 STORE_URL = f"file:~/.aiko_services/recorder/{get_namespace()}/"
 
@@ -101,6 +117,7 @@ FUNCTIONS = None    # composed below, once Recorder is declared
 PARAMETERS = {           # type, minimum, maximum
     "lru_cache_size": (int, 1, 4096),
     "ring_buffer_size": (int, 1, 4096),
+    "reply_limit": (int, 1, 65_536),
     "storage_free": (int, 0, 99),
     "write_period": (float, 0.1, 60.0),
 }
@@ -119,6 +136,22 @@ class Recorder(Actor):
     @abstractmethod
     def exit(self):
         """End the process, after a normal stop.  Projection: command"""
+
+    @abstractmethod
+    def list(self, topic_response, kind, sources):
+        """The stored sources of this kind, "log" or "history".  "sources"
+        has 1 to 64 names, or "*" for all.  For "log", a name can be an MQTT
+        topic filter.  Reply: "(item_count N)", then N messages
+        "(response (SOURCE COUNT FIRST_TIME LAST_TIME) ...)".  Projection:
+        request/response"""
+
+    @abstractmethod
+    def read(self, topic_response, kind, sources, count, duration):
+        """The newest stored records, oldest first.  "count" is a number of
+        records and "duration" is in seconds, or "*".  "reply_limit" applies
+        too.  Reply: "(item_count N)", then N messages, for "log"
+        "(response (SOURCE NUMBER TIME TEXT [FLAG]) ...)".  For "history",
+        KEY is before the text.  Projection: request/response"""
 
     @abstractmethod
     def record_start(self, topic_path_filter):
@@ -150,7 +183,8 @@ class RecorderImpl(Recorder):
     def __init__(self, context, topic_path_filter,
         lru_cache_size=LRU_CACHE_SIZE, ring_buffer_size=RING_BUFFER_SIZE,
         record_store=None, store_lock=None, store_url=None, store_error=None,
-        storage_free=STORAGE_FREE, write_period=WRITE_PERIOD):
+        reply_limit=REPLY_LIMIT, storage_free=STORAGE_FREE,
+        write_period=WRITE_PERIOD):
 
         context.call_init(
             self, "FunctionGate", context, functions=FUNCTIONS)
@@ -171,6 +205,7 @@ class RecorderImpl(Recorder):
         self._store_error = store_error
         self._reports = {}          # state: time of its last report
         self._restored = record_store is None
+        self.reply_limit = int(reply_limit)
         self.storage_free = int(storage_free)
         self.write_period = float(write_period)
         self._storage_state = "restoring" if record_store  \
@@ -184,6 +219,7 @@ class RecorderImpl(Recorder):
             "lru_cache": {},
             "lru_cache_size": self.lru_cache.size,
             "ring_buffer_size": self.ring_buffer_size,
+            "reply_limit": self.reply_limit,
             "storage_free": self.storage_free,
             "write_period": self.write_period,
             "filters": [],
@@ -428,6 +464,84 @@ class RecorderImpl(Recorder):
                 return report["error"]
         return "unknown"
 
+# Requests: concepts/recorder.md, "Requests" and "Replies"
+
+    def list(self, topic_response, kind, sources):
+        def items():
+            found = self._store.list(kind)
+            names = self._names(kind, sources, found)
+            newest = sorted(((source, *found[source]) for source in found
+                if names is None or source in names),
+                key=lambda item: item[3])[-self.reply_limit:]
+            return sorted(newest)
+        self._reply("list", topic_response, kind, items)
+
+    def read(self, topic_response, kind, sources, count, duration):
+        def items():
+            limit = _limit("count", count, int, COUNT_MAXIMUM)
+            seconds = _limit("duration", duration, float, math.inf)
+            names = self._names(kind, sources)
+            if names is not None and not names:
+                return []
+            records = self._store.read(
+                kind, names, min(limit or COUNT_MAXIMUM, self.reply_limit))
+            if seconds:
+                start = _time_before(seconds)
+                records = [record for record in records
+                           if record.at is None or record.at >= start]
+            return [_item_of(kind, record) for record in records]
+        self._reply("read", topic_response, kind, items)
+
+    def _reply(self, function, topic_response, kind, items):
+        """Send the items.  A request that is refused gets "(item_count 0)",
+        and its reason goes to the log"""
+
+        try:
+            check_topic_response(topic_response)
+        except ValueError as error:
+            self._report(f"{function} topic", f"{function} refused: {error}")
+            return
+        self._restore_timer()
+        try:
+            if self._storage_state in ("none", "stopped", "fault"):
+                raise ValueError(f"The storage state is {self._storage_state}")
+            if kind not in KINDS:
+                raise ValueError(f"Incorrect kind: {kind!r:.80}")
+            response = items()
+        except ValueError as error:
+            self._report(function, f"{function} refused: {error}")
+            response = []
+        send_response(topic_response, response)
+
+    def _names(self, kind, sources, found=None):
+        """The exact names of the sources that a request asks for, or None
+        for all of them"""
+
+        if not isinstance(sources, list) or  \
+            not 1 <= len(sources) <= SOURCES_MAXIMUM:
+            raise ValueError(f"Incorrect sources: {sources!r:.300}")
+        if sources == ["*"]:
+            return None
+        names, filters = set(), []
+        for source in sources:
+            correct = isinstance(source, str) and  \
+                1 <= len(source) <= NAME_SIZE and  \
+                not any(unicodedata.category(character) == "Cc"
+                        for character in source)
+            if correct and kind == "log":
+                correct = topic_filter_is_valid(source)
+            if not correct:
+                raise ValueError(f"Incorrect source: {source!r:.300}")
+            if kind == "log" and ("+" in source or "#" in source):
+                filters.append(source)
+            else:
+                names.add(source)
+        if filters:
+            names.update(source for source in found or self._store.list(kind)
+                if any(topic_filter_match(topic_filter, source)
+                       for topic_filter in filters))
+        return names
+
     def _report(self, name, text):
         """A state can change often, and this Recorder records its own log"""
 
@@ -487,6 +601,44 @@ class RecorderImpl(Recorder):
         return list(ring_buffer) if ring_buffer else []
 
 # --------------------------------------------------------------------------- #
+
+def _limit(name, value, value_type, maximum):
+    """A limit of a request, or None for "*" """
+
+    if value == "*":
+        return None
+    try:
+        limit = value_type(value)
+    except (OverflowError, TypeError, ValueError):
+        limit = 0
+    if not 1 <= limit <= maximum or limit == math.inf:
+        raise ValueError(f"Incorrect {name}: {value!r:.80}")
+    return limit
+
+def _time_before(seconds):
+    """The time that many seconds before now, in the form of an arrival
+    time.  The two can thus be compared as text"""
+
+    try:
+        at = _time_now() - timedelta(seconds=seconds)
+    except OverflowError:
+        return ""
+    return at.isoformat(timespec="microseconds")
+
+def _time_now():
+    return datetime.now(tz=timezone.utc)
+
+def _item_of(kind, record):
+    """The values of a record in a reply"""
+
+    text = FLAG_TEXTS.get(record.flag, record.payload)
+    if record.flag == FLAG_BINARY:
+        text = base64.b64encode(text).decode()
+    item = [record.source, record.number, record.at or "*"]
+    if kind == "history":
+        item.append(record.key or "*")
+    item.append(str(text))
+    return [*item, record.flag] if record.flag else item
 
 @functools.cache
 def _create_storage():
@@ -576,6 +728,8 @@ def run_recorder(init_args):
 @click.option("--store", "store_url", default=STORE_URL, show_default=True,
     metavar="STORAGE_URL", help="Store of the records")
 @click.option("--no_store", is_flag=True, help="Keep records in memory only")
+@click.option("--reply_limit", type=click.IntRange(1, 65_536),
+    default=REPLY_LIMIT, show_default=True, help="Records in one reply")
 @click.option("--write_period", type=click.FloatRange(0.1, 60.0),
     default=WRITE_PERIOD, show_default=True,
     help="Seconds between writes to the store")
@@ -586,13 +740,14 @@ def run_recorder(init_args):
     default=f"{get_namespace()}/+/+/+/log")
 
 def main(lru_cache_size, ring_buffer_size, store_url, no_store,
-    write_period, storage_free, topic_path_filter):
+    reply_limit, write_period, storage_free, topic_path_filter):
 
     tags = ["ec=true"]  # TODO: Add ECProducer tag before add to Registrar
     init_args = actor_args(SERVICE_TYPE, None, None, PROTOCOL, tags)
     init_args["topic_path_filter"] = topic_path_filter
     init_args["lru_cache_size"] = lru_cache_size
     init_args["ring_buffer_size"] = ring_buffer_size
+    init_args["reply_limit"] = reply_limit
     init_args["write_period"] = write_period
     init_args["storage_free"] = storage_free
     if not no_store:

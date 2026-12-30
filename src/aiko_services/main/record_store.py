@@ -19,7 +19,7 @@
 #       RecordStoreFileImpl, record_store_args(storage))
 #   record_store.add("log", "aiko/host/1201/0/log", "text")
 #   record_store.flush()             # True: each record is on the disk
-#   records = record_store.list("log", count=10)
+#   records = record_store.read("log", count=10)
 #   record_store.close()
 #
 # To Do
@@ -255,7 +255,7 @@ def _source_of(line):
 
 class Record(namedtuple(
     "Record", "number at source key payload flag position")):
-    """What list() gives.  "key" is None for the kind "log".  "flag" is None
+    """What read() gives.  "key" is None for the kind "log".  "flag" is None
     for a usual record.  "position" is None until the record is on the disk:
     a caller stores it, and does not interpret it.  A redacted record keeps
     its number, time, source and key, and its payload is None.
@@ -292,7 +292,13 @@ class RecordStore(Interface):
         character and no colon at the end.  If not, it is a ValueError"""
 
     @abstractmethod
-    def list(self, kind, sources=None, count=None, after=None):
+    def list(self, kind):
+        """The sources, as {SOURCE: (COUNT, FIRST_AT, LAST_AT)}.  COUNT has
+        the lines of the source: its records, and its "ended" marks.  Records
+        that wait for flush() are included, as in read()"""
+
+    @abstractmethod
+    def read(self, kind, sources=None, count=None, after=None):
         """A list of Record, oldest first.  "sources" has exact names, and
         None is all of them.  "count" selects the newest records, and a mark
         is not counted.  Records that wait for flush() are included, after
@@ -530,8 +536,11 @@ class RecordStoreFileImpl(RecordStore):
             payload.encode("utf-8")            # else a ValueError
         return sequence.add(source, payload, key)
 
-    def list(self, kind, sources=None, count=None, after=None):
-        return self._sequence(kind).list(sources, count, after)
+    def list(self, kind):
+        return self._sequence(kind).list()
+
+    def read(self, kind, sources=None, count=None, after=None):
+        return self._sequence(kind).read(sources, count, after)
 
     def newest(self, kind, select, sources, count, files):
         return self._sequence(kind).newest(select, sources, count, files)
@@ -792,6 +801,7 @@ class _Sequence:
         self._updated = {}           # NUMBER of a record: its value
         self._redacted = set()       # numbers of records
         self._found = {}             # file: (damaged, absent) lines
+        self._totals = None          # list() of the closed files
         self._active = None          # _Contents of the file in use
         self._file = None            # its file descriptor
         self._failed = {}            # file: size that is on the disk
@@ -926,6 +936,7 @@ class _Sequence:
 
     def _load_summary(self):
         self._closed = {}
+        self._totals = None
         self._starts = {}
         self._summary_ok = os.path.isfile(self._path("summary"))
         for piece in self._pieces("summary"):
@@ -997,6 +1008,7 @@ class _Sequence:
 
         if contents.first is not None and contents.first_at is not None:
             self._closed[contents.file] = contents.summary()
+            self._totals = None
             self._summary_ok = False
 
     def _size_of(self, file):
@@ -1316,7 +1328,30 @@ class _Sequence:
 
 # Read
 
-    def list(self, sources, count, after):
+    def list(self):
+        """The closed files are many, and change seldom, so their total is
+        in memory"""
+
+        if self._read_only:
+            self._load()
+        if self._totals is None:
+            self._totals = {}
+            for contents in self._closed.values():
+                _add_sources(self._totals, contents.sources)
+        sources = dict(self._totals)
+        for file in self._files:
+            if self._active and self._active.file == file:
+                _add_sources(sources, self._active.sources)
+            elif file not in self._closed:
+                _add_sources(sources, self._contents_of(file).sources)
+        if self._exposed:
+            for line, _ in self._pending:
+                source = _source_of(line)
+                if source is not None:
+                    _add_sources(sources, {source: (1, line.at, line.at)})
+        return sources
+
+    def read(self, sources, count, after):
         if self._read_only:
             self._load()
         if count is not None and count < 1:
@@ -1326,9 +1361,9 @@ class _Sequence:
             for line, _ in self._pending:
                 view.add(line, None)
         if after is None:
-            self._list_newest(view)
+            self._read_newest(view)
         else:
-            self._list_after(view, *after)
+            self._read_after(view, *after)
         records = view.records
         for first, last, at in view.gaps(self._starts, self._changes):
             if not isinstance(at, str):        # the first correct line in it
@@ -1397,7 +1432,7 @@ class _Sequence:
                 payload=self._updated[record.number], flag=FLAG_UPDATED)
         return record
 
-    def _list_newest(self, view):
+    def _read_newest(self, view):
         """From the newest file back, until there are enough records.  After
         an error, two files can have the same numbers.  Then read both"""
 
@@ -1410,7 +1445,7 @@ class _Sequence:
         if not view.is_part:
             view.low = 0
 
-    def _list_after(self, view, file_after, offset, number):
+    def _read_after(self, view, file_after, offset, number):
         view.start_after(number)
         for file in self._files:
             if file < file_after:
@@ -1625,9 +1660,12 @@ class _Sequence:
 def _add_to_report(report, contents):
     report["size"] += contents.size
     report["lines"] += contents.lines
-    for source, (count, first_at, last_at) in contents.sources.items():
-        entry = report["sources"].get(source, (0, first_at, last_at))
-        report["sources"][source] = (entry[0] + count,
+    _add_sources(report["sources"], contents.sources)
+
+def _add_sources(total, sources):
+    for source, (count, first_at, last_at) in sources.items():
+        entry = total.get(source, (0, first_at, last_at))
+        total[source] = (entry[0] + count,
             min(entry[1], first_at), max(entry[2], last_at))
 
 def _record_of(line, position):
@@ -1658,7 +1696,7 @@ def _target_of(line):
 # --------------------------------------------------------------------------- #
 
 class _View:
-    """The records that list() selects, by number, and which numbers have a
+    """The records that read() selects, by number, and which numbers have a
     line.  Two files can have the same number after an error.  The record is
     the same, and the one in the first file is given"""
 

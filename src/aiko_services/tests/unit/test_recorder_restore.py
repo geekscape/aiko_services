@@ -151,7 +151,7 @@ def test_the_restore_at_start_has_a_bound(start, monkeypatch):
     assert actor.get_records(A)[-1] == "text 79"
     assert "text 0" not in actor.get_records(A)      # it stays in the store
     assert actor.get_records(B) == []
-    assert "old" in [record.payload for record in actor._store.list("log")]
+    assert "old" in [record.payload for record in actor._store.read("log")]
 
     actor.close_store()
     actor = start(lru_cache_size=2, ring_buffer_size=3)
@@ -172,7 +172,7 @@ def test_only_log_topics_go_to_the_store(start):
     deliver(actor, A, "text")
 
     assert actor.get_records("aikotest/host/1/1/out") == ["(text)"]
-    assert [record.source for record in actor._store.list("log")] == [A]
+    assert [record.source for record in actor._store.read("log")] == [A]
     assert metric(actor, "not_stored") == 0
 
 def test_a_topic_with_a_dot(start):
@@ -188,7 +188,7 @@ def test_a_topic_with_a_dot(start):
 
     assert list(actor.share["lru_cache"]) == [A]
     assert actor.share["metrics"]["records"] == 3
-    assert [record.payload for record in actor._store.list("log")] ==  \
+    assert [record.payload for record in actor._store.read("log")] ==  \
         ["one", "two", "three"]
 
 def test_low_space_stops_storage_and_starts_it_again(start, disk):
@@ -208,7 +208,7 @@ def test_low_space_stops_storage_and_starts_it_again(start, disk):
     actor._write_timer()
     assert actor.share["storage"]["state"] == "storing"
     deliver(actor, A, "four")
-    assert [record.payload for record in actor._store.list("log")] ==  \
+    assert [record.payload for record in actor._store.read("log")] ==  \
         ["one", "four"]
 
 @pytest.mark.parametrize("name", ["write", "flush", "flush_paths"])
@@ -230,7 +230,7 @@ def test_a_disk_fault_does_not_stop_the_recorder(start, host, name):
     actor._write_timer()
     assert actor.share["storage"]["state"] == "storing"
     assert (metric(actor, "pending"), metric(actor, "not_stored")) == (0, 0)
-    assert [record.payload for record in actor._store.list("log")] ==  \
+    assert [record.payload for record in actor._store.read("log")] ==  \
         ["one", "two", "three"]
 
 def test_a_long_disk_fault_has_a_bound(start, host, monkeypatch):
@@ -449,7 +449,7 @@ def test_the_arrival_time_is_stored(start, host):
     deliver(actor, A, "a text with no time")
     actor._write_timer()
 
-    records = actor._store.list("log")
+    records = actor._store.read("log")
 
     assert [record.at for record in records] == [
         "2026-12-29T03:15:00.000000+00:00", "2026-12-29T03:15:01.000000+00:00"]
@@ -461,7 +461,7 @@ def test_the_arrival_time_is_stored(start, host):
 def test_the_time_of_the_sender_stays_in_the_text(start, text):
     actor = start()
     deliver(actor, A, text)
-    assert [record.payload for record in actor._store.list("log")] == [text]
+    assert [record.payload for record in actor._store.read("log")] == [text]
     actor.close_store()
 
     actor = start()
