@@ -156,7 +156,7 @@ class RecorderPage:
         return "\n".join([
             "The Recorder's functions, sent on its in topic:",
             "  r record_start: record the topics matching a filter",
-            "  R record_stop:  stop a filter, and forget what it recorded",
+            "  R record_stop:  stop a filter, and keep its records",
             "",
             "A Recorder holds one ring buffer for each topic, inside an",
             "LRU cache of topics, so the topic that has gone longest",
@@ -309,7 +309,7 @@ class RecorderFrame(ServiceFrame):
                            "Enter the records  L log level  H help"
         self.log_ui._update(frame_no)
 
-# plugin key: the protocol type of recorder:0
+# plugin key: the protocol type of recorder:1
 plugins = {"recorder": RecorderFrame}
 
 # --------------------------------------------------------------------------- #

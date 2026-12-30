@@ -17,10 +17,12 @@
 #
 # Usage
 # ~~~~~
-# aiko_recorder [--lru_cache_size N] [--ring_buffer_size N]
+# aiko_recorder [run] [--lru_cache_size N] [--ring_buffer_size N]
 #               [--store STORAGE_URL | --no_store]
 #               [--reply_limit N] [--write_period SECONDS]
 #               [--storage_free PERCENT] [TOPIC_FILTER]
+#
+# The other sub-commands are in recorder_cli.py
 #
 # Where TOPIC_FILTER defaults to "<namespace>/+/+/+/log"
 # and   STORAGE_URL  defaults to "file:~/.aiko_services/recorder/<namespace>/"
@@ -54,7 +56,6 @@
 #   attached consumer, so this waits on a decision about coalescing
 # - Why doesn't the Python MQTT client subscribe("+/+/+/+/log") work ?
 
-import click
 from abc import abstractmethod
 import base64
 from collections import deque
@@ -605,7 +606,7 @@ class RecorderImpl(Recorder):
                 start = _time_before(seconds)
                 records = [record for record in records
                            if record.at is None or record.at >= start]
-            return [_item_of(kind, record) for record in records]
+            return [reply_item(kind, record) for record in records]
         self._reply("read", topic_response, kind, items)
 
     def _reply(self, function, topic_response, kind, items):
@@ -630,33 +631,7 @@ class RecorderImpl(Recorder):
         send_response(topic_response, response)
 
     def _names(self, kind, sources, found=None):
-        """The exact names of the sources that a request asks for, or None
-        for all of them"""
-
-        if not isinstance(sources, list) or  \
-            not 1 <= len(sources) <= SOURCES_MAXIMUM:
-            raise ValueError(f"Incorrect sources: {sources!r:.300}")
-        if sources == ["*"]:
-            return None
-        names, filters = set(), []
-        for source in sources:
-            correct = isinstance(source, str) and  \
-                1 <= len(source) <= NAME_SIZE and  \
-                not any(unicodedata.category(character) == "Cc"
-                        for character in source)
-            if correct and kind == "log":
-                correct = topic_filter_is_valid(source)
-            if not correct:
-                raise ValueError(f"Incorrect source: {source!r:.300}")
-            if kind == "log" and ("+" in source or "#" in source):
-                filters.append(source)
-            else:
-                names.add(source)
-        if filters:
-            names.update(source for source in found or self._store.list(kind)
-                if any(topic_filter_match(topic_filter, source)
-                       for topic_filter in filters))
-        return names
+        return source_names(self._store, kind, sources, found)
 
     def _report(self, name, text):
         """A state can change often, and this Recorder records its own log"""
@@ -721,6 +696,36 @@ class RecorderImpl(Recorder):
 
 # --------------------------------------------------------------------------- #
 
+def source_names(store, kind, sources, found=None):
+    """The exact names of the sources that a request asks for, or None for
+    all of them.  A ValueError if the request is not correct"""
+
+    if not isinstance(sources, list) or  \
+        not 1 <= len(sources) <= SOURCES_MAXIMUM:
+        raise ValueError(f"Incorrect sources: {sources!r:.300}")
+    if sources == ["*"]:
+        return None
+    names, filters = set(), []
+    for source in sources:
+        correct = isinstance(source, str) and  \
+            1 <= len(source) <= NAME_SIZE and  \
+            not any(unicodedata.category(character) == "Cc"
+                    for character in source)
+        if correct and kind == "log":
+            correct = topic_filter_is_valid(source)
+        if not correct:
+            raise ValueError(f"Incorrect source: {source!r:.300}")
+        if kind == "log" and ("+" in source or "#" in source):
+            filters.append(source)
+        else:
+            names.add(source)
+    if filters:
+        names.update(source for source in (
+                store.list(kind) if found is None else found)
+            if any(topic_filter_match(topic_filter, source)
+                   for topic_filter in filters))
+    return names
+
 def _state_filter(topic_filter):
     """The topics that show the end of each process whose log topics agree
     with this filter, or None if it has no log topics"""
@@ -759,7 +764,7 @@ def _time_before(seconds):
 def _time_now():
     return datetime.now(tz=timezone.utc)
 
-def _item_of(kind, record):
+def reply_item(kind, record):
     """The values of a record in a reply"""
 
     text = FLAG_TEXTS.get(record.flag, record.payload)
@@ -851,42 +856,11 @@ def run_recorder(init_args):
     finally:
         recorder.close_store()
 
-@click.command("main", help="Recorder Service")
-@click.option("--lru_cache_size", "-l", type=click.INT,
-    default=LRU_CACHE_SIZE, help="Topics held at once")
-@click.option("--ring_buffer_size", "-r", type=click.INT,
-    default=RING_BUFFER_SIZE, help="Log records held for each topic")
-@click.option("--store", "store_url", default=STORE_URL, show_default=True,
-    metavar="STORAGE_URL", help="Store of the records")
-@click.option("--no_store", is_flag=True, help="Keep records in memory only")
-@click.option("--reply_limit", type=click.IntRange(1, 65_536),
-    default=REPLY_LIMIT, show_default=True, help="Records in one reply")
-@click.option("--write_period", type=click.FloatRange(0.1, 60.0),
-    default=WRITE_PERIOD, show_default=True,
-    help="Seconds between writes to the store")
-@click.option("--storage_free", type=click.IntRange(0, 99),
-    default=STORAGE_FREE, show_default=True,
-    help="Percent of the disk that stays free")
-@click.argument("topic_path_filter", nargs=1, required=False,
-    default=f"{get_namespace()}/+/+/+/log")
+def main():
+    """The command "aiko_recorder" """
 
-def main(lru_cache_size, ring_buffer_size, store_url, no_store,
-    reply_limit, write_period, storage_free, topic_path_filter):
-
-    tags = ["ec=true"]  # TODO: Add ECProducer tag before add to Registrar
-    init_args = actor_args(SERVICE_TYPE, None, None, PROTOCOL, tags)
-    init_args["topic_path_filter"] = topic_path_filter
-    init_args["lru_cache_size"] = lru_cache_size
-    init_args["ring_buffer_size"] = ring_buffer_size
-    init_args["reply_limit"] = reply_limit
-    init_args["write_period"] = write_period
-    init_args["storage_free"] = storage_free
-    if not no_store:
-        try:
-            init_args.update(open_store(store_url))
-        except ValueError as error:
-            raise SystemExit(f"Error: {error}")
-    run_recorder(init_args)
+    from aiko_services.main.recorder_cli import main as recorder_main
+    recorder_main()
 
 if __name__ == "__main__":
     main()

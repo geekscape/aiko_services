@@ -312,6 +312,12 @@ class RecordStore(Interface):
         shows how many, also when the file of the position is lost"""
 
     @abstractmethod
+    def position(self, kind, at):
+        """A position for read(), before each record that arrived at this
+        time or later.  It is the start of a file, so earlier records can
+        also be after it"""
+
+    @abstractmethod
     def newest(self, kind, select, sources, count, files):
         """The newest "count" records of each of the newest sources, as a
         list of (SOURCE, [Record, ...]).  The source with the newest record
@@ -541,6 +547,9 @@ class RecordStoreFileImpl(RecordStore):
 
     def read(self, kind, sources=None, count=None, after=None):
         return self._sequence(kind).read(sources, count, after)
+
+    def position(self, kind, at):
+        return self._sequence(kind).position(at)
 
     def newest(self, kind, select, sources, count, files):
         return self._sequence(kind).newest(select, sources, count, files)
@@ -1378,6 +1387,19 @@ class _Sequence:
                        else record for record in records]
         return _newest(records, count) if after is None  \
             else _oldest(records, count)
+
+    def position(self, at):
+        if self._read_only:
+            self._load()
+        position = BEGINNING
+        for file in self._files:
+            contents = self._closed.get(file)
+            if not contents:                   # the file in use, or damaged
+                break
+            if contents.last_at >= at:
+                return file, -1, contents.first - 1
+            position = file + 1, -1, contents.last
+        return position
 
     def newest(self, select, sources, count, files):
         if self._read_only:

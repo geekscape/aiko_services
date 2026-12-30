@@ -1,17 +1,20 @@
 ---
 title: Recorder
-description: A Service that subscribes to log topics, keeps recent records in
-  per-topic ring buffers and republishes them as shared state for remote
-  observation on the Dashboard
+description: An Actor that records the log records of all Services on disk,
+  gives them to its clients, and shows the newest ones as shared state
 type: concept
 audience: [architects, developers, end-users]
 status: work-in-progress
 ste: adapted
 source:
   - src/aiko_services/main/recorder.py
+  - src/aiko_services/main/recorder_cli.py
+  - src/aiko_services/main/record_store.py
+  - src/aiko_services/main/response.py
+  - src/aiko_services/main/log_model.py
 related: [design_overview, service, share, registrar, dashboard, message]
 version: "0.6"
-last_updated: 2026-12-29
+last_updated: 2026-12-30
 ---
 
 # Recorder
@@ -20,69 +23,92 @@ last_updated: 2026-12-29
 
 Source code: [`src/aiko_services/main/recorder.py`](../../src/aiko_services/main/recorder.py)
 
-The **Recorder** is a small diagnostic [Service](service.md). It
-subscribes to a wildcard MQTT topic filter, by default every process's
-log topic, `{namespace}/+/+/+/log`. It keeps the most recent records in
-per-topic ring buffers. An LRU cache holds those buffers, so the
-Recorder retains only the most recently active topics. Each record is
-also republished into the Recorder's `ECProducer` shared state (see
-[Share](share.md)). Thus the recent log activity of the whole deployment
-is remotely observable, for example from the [Dashboard](dashboard.md)
-or any `ECConsumer`.
+The **Recorder** is an [Actor](actor.md) that keeps the log records of all
+Services in a namespace. It writes them to a store on disk, so they are
+available after a Service ends, and after the Recorder or its host starts
+again. A client asks for them with the function `read`. The Recorder also
+keeps the newest records in memory, and shows the newest one of each log topic
+in its [shared state](share.md), for example on the
+[Dashboard](dashboard.md).
 
-**Why to use it**: to watch recent log output from *every* Aiko
-Services process in one place, without attaching to each process
-individually:
+**Why to use it**: to see what a Service logged before you looked at it, or
+before it stopped, without a connection to each process:
 
 ```bash
-mosquitto_sub -t '#' -v          # raw firehose, for comparison
 aiko_registrar &
-aiko_recorder &                  # curated: recent logs per topic,
-                                 # visible as shared state
+aiko_recorder &
+```
+
+```bash
+aiko_recorder read --since 15m --level WARNING
 ```
 
 ## For application developers
 
 ### Command-line usage
 
-The console script is `aiko_recorder`:
+| Command | Function |
+|---|---|
+| `aiko_recorder [run] [OPTIONS] [TOPIC_PATH_FILTER]` | Run the Recorder |
+| `aiko_recorder exit` | Stop the Recorder, after its records are stored |
+| `aiko_recorder list [SOURCE ...]` | List the sources: number of records, first and last time |
+| `aiko_recorder read [SOURCE ...]` | Show stored records, oldest first |
+
+**`run`** is the default sub-command. An option first, or an argument with a
+`/`, also starts it. `TOPIC_PATH_FILTER` is an MQTT topic filter, and defaults
+to `{namespace}/+/+/+/log`, the log topic of each process in the namespace.
+
+| Option | Function |
+|---|---|
+| `--store` | The store, `file:~/.aiko_services/recorder/{namespace}/` by default |
+| `--no_store` | Keep records in memory only |
+| `--lru_cache_size`, `-l`, and `--ring_buffer_size`, `-r` | Topics in memory, and records of each one. 128 by default |
+| `--reply_limit` | Records in one reply. 4,096 by default |
+| `--write_period` | Seconds between writes to the disk. 1.0 by default |
+| `--storage_free` | Percent of the disk that stays free. 10 by default |
+
+Each option but the first two is also a shared variable, so the Dashboard
+changes it while the Recorder operates.
+
+**`read`** shows the newest 10 records of all sources, and has filters:
 
 ```bash
-aiko_recorder [--lru_cache_size N] [--ring_buffer_size N] [TOPIC_PATH_FILTER] &
+aiko_recorder read -n 50 -f                       # the newest 50, then follow
+aiko_recorder read "aiko/robbie/+/+/log"          # one host
+aiko_recorder read --since 15m --grep "timeout"   # the last 15 minutes
+aiko_recorder read --since 09:00 --until 09:30    # local time
+aiko_recorder read -b --since 3d --level ERROR    # with no Recorder
 ```
 
-`TOPIC_PATH_FILTER` defaults to `{namespace}/+/+/+/log` (for example
-`aiko/+/+/+/log`) — the log topic of every Service process in the
-namespace. Any MQTT topic filter is accepted, but only a single filter per
-Recorder is supported (recording multiple different topic paths is on the
-roadmap).
+- The time is local time. `--utc` shows UTC, and `--json` always has UTC.
+- `list` and `read` ask the running Recorder. With `--bootstrap`, `-b`, they
+  read the store of this host directly, with no Recorder and no MQTT server.
+  They write nothing. No command changes to `-b` by itself.
+- The exit status is 1 if no Recorder answers in the timeout, or if only a part
+  of the reply arrived. That part is shown.
+- A record with no level, for example a traceback, stays in the output of
+  `--level`.
+- `-f` through the Recorder shows new records as they arrive. It does not show
+  the end of a process until the next `read`. `-b -f` does.
 
-A typical session, following the source header:
+### What is stored
 
-```bash
-mosquitto_sub -t '#' -v &        # observe everything (optional)
-aiko_registrar &
-aiko_recorder &
-aiko_dashboard                   # select the recorder Service and inspect
-                                 # its "lru_cache.<topic>" shared state
-```
-
-Both sizes are shared variables as well as options, so the Dashboard
-changes them while the Recorder runs. The default of each one is 128,
-which is what the source always intended. A smaller LRU cache evicts the
-least recently used topics at once, and a smaller ring buffer keeps the
-newest records. A value out of range leaves the one in force alone, and
-the Recorder publishes it again and says so in its log.
-
-The shared state carries `metrics.records`, `metrics.topics` and
-`metrics.evicted`, so a client sees how much the Recorder holds and how
-much it has let go.
-
-A log record is stored and published as it arrived. The parser gives a
-length prefix to a value that holds a space, a parenthesis, a quote, a
-newline or a non-breaking space. It then returns that value exactly, so
-the Recorder changes nothing. Before 2026-10-23 it turned each
-parenthesis into a brace, which reported a log record that nobody wrote.
+- *Only log topics.* A record of a topic that does not end with `/log` stays in
+  memory only.
+- *Exactly as it arrived.* The Recorder adds its arrival time, and changes no
+  character. The time of the sender is in the text.
+- *The end of a process.* A host uses a process id again, so one topic can have
+  the records of two processes. A line `process ended` divides them. The
+  primary [Registrar](registrar.md) has no such line, because its last will is
+  for a different topic.
+- *A problem with the disk does not stop the Recorder.* It continues in
+  memory. `storage.state` shows `fault`, or `stopped` when there is little free
+  space, and `metrics.not_stored` counts the records.
+- *One Recorder for each store.* A second one does not start. To run
+  one Recorder for each site is sufficient.
+- *A host name with dots.* Records of `host.example.lan` are stored, but are
+  not in the shared state, because the name of a shared variable has two parts
+  at most.
 
 ### The Dashboard page
 
@@ -110,131 +136,80 @@ needs no change when that question is settled.
 class Recorder(Actor):
     Interface.default("Recorder", "aiko_services.main.recorder.RecorderImpl")
 
-    record(topic_path_filter)       # record these topics as well
-    record_stop(topic_path_filter)  # stop, and forget what it recorded
+    exit()                          # normal stop
+    list(topic_response, kind, sources)
+    read(topic_response, kind, sources, count, duration)
+    record_start(topic_path_filter) # record these topics as well
+    record_stop(topic_path_filter)  # stop, the stored records stay
 ```
 
-An Actor since 2026-10-23, which is what `s_02_InterfaceComposition`
-asks for. The spike refined `Service`, so a filter could be given only
-at construction. A client adds one while it runs:
+A client adds a filter while the Recorder operates:
 
 ```bash
 mosquitto_pub -t <topic_path>/in -m "(record_start aiko/+/+/+/out)"
 ```
 
-The filter is the identity of a recording, so recording one twice
-changes nothing. `record_stop` is not `stop(recording_id)`, which
-`s_02` asks for and which cannot be written: `stop` is the framework's
-control verb and takes no argument. ADR-025 decision 1 resolved the same
-clash for the Display Actor's `exit`.
+- The filter is the identity of a recording, so the same one twice has no
+  effect.
+- Two filters can agree with one message. It is recorded one time. The Recorder
+  joins filters that overlap into one wider subscription, and ignores a
+  message that agrees with none of its filters.
+- Deny by default (P12, ADR-023): only these functions and `set_log_level` are
+  allowed. `stop` is refused.
 
-Deny by default (P12, ADR-023): the Recorder accepts `record`,
-`record_stop`, `set_log_level` and `stop`, and denies every other
-function. `recorder_handler` is the subscription callback, which no
-client calls, so it is not on the list.
-
-The rest of the surface is its **shared state**, consumed through
-`ECConsumer` or the Dashboard:
-
-| Share item | Meaning |
-|------------|---------|
-| `lifecycle`, `log_level`, `source_file` | Standard Actor health items |
-| `filters` | Each MQTT filter being recorded |
-| `lru_cache_size`, `ring_buffer_size` | The capacities in force |
-| `lru_cache.<topic>` | The newest record seen on `<topic>` |
-| `metrics.records` | Log records recorded |
-| `metrics.topics` | Topics held, which is the LRU cache length |
-| `metrics.evicted` | Topics evicted, each one losing its records |
-
-Service protocol: `.../recorder:0` (under `SERVICE_PROTOCOL_AIKO`).
-
-**Wire behavior.** Inbound, the Recorder subscribes to each filter, and
-accepts the four functions above on its `in` topic. Outbound, each
-received payload is republished through the standard `ECProducer` update
-protocol, as an update to `lru_cache.<topic>`, exactly as it arrived:
-
-```
-" "  (space)  →  " "  (Unicode U+00A0, no-break space)
-"("           →  "{"
-")"           →  "}"
-```
-
-Log messages with special characters are a known weakness of the parser
-(`utilities/parser.py` `generate()` / `parse()`). The source suggests
-Canonical S-expressions as the eventual fix — the character substitution
-is the interim measure.
-
-There is no request / response exchange, so no sequence diagram is
-warranted.
+`main/response.py` has `ResponseReader`, for a client that sends `read` or
+`list`. "Specification" has the messages. The other part of the interface is
+the shared state. Its variables are in
+[record form](../design/recorder/record_form.md), section 6. A client can
+change a Parameter only. After a write to another variable, the Recorder
+publishes the value in force.
 
 ## For framework developers (internals)
 
 ### Design
 
 ```
-   {namespace}/+/+/+/log  (or custom filter)
-              │ every matching message
-              ▼
-   ┌───────────────────────────────────────────┐
-   │ RecorderImpl (Service)                    │
-   │                                           │
-   │ lru_cache: LRUCache(size 2)               │
-   │   topic_a ─► deque(maxlen=2)  ring buffer │
-   │   topic_b ─► deque(maxlen=2)  ring buffer │
-   │                                           │
-   │ ECProducer: lru_cache.<topic> = record    │
-   └──────────────────┬────────────────────────┘
-                      ▼
-        ECConsumer / Dashboard (remote observers)
+   {namespace}/+/+/+/log          {namespace}/+/+/0/state
+              │ each log record              │ "(absent)": end of a process
+              ▼                              ▼
+   ┌─────────────────────────────────────────────────────┐
+   │ RecorderImpl (Actor)                                │
+   │   lru_cache:  topic ─► deque       newest, in memory│
+   │   RecordStore: log/0, log/1 ...    all, on disk     │
+   └───────┬───────────────────────────────┬─────────────┘
+           ▼ ECProducer                    ▼ (item_count N), (response ...)
+     Dashboard, ECConsumer           clients of "read" and "list"
 ```
 
-Key design points:
-
-- **Bounded memory by construction**: an LRU cache of topics, each with a
-  fixed-size ring buffer (`collections.deque(maxlen=...)`) — a noisy
-  deployment cannot grow the Recorder without limit.
-- **Observation through shared state**, not a bespoke query protocol.
-  The Recorder reuses the `ECProducer` machinery, so any existing
-  consumer (Dashboard, `ECConsumer`) works unchanged. The source marks
-  the `lru_cache` share entry as a HACK: only the *latest* record per
-  topic is exposed as shared state, while the ring buffers hold slightly
-  more history locally.
-- Both capacities are currently hard-coded to **2** (`_LRU_CACHE_SIZE`,
-  `_RING_BUFFER_SIZE`). The `# 128` comments show the intended
-  production values, so these are debugging-sized settings. On-the-fly
-  configuration of both is on the roadmap.
-
-### Implementation notes
-
-- `recorder_handler(aiko, topic, payload_in)` looks up the ring buffer
-  for `topic`, or lazily makes it. It then appends the sanitized record
-  and publishes the `ECProducer` update. When the `LRUCache` evicts its
-  oldest topic, the related shared-state entry is *not* yet removed. The
-  To Do notes that an eviction (`popitem()`) handler must call
-  `ECProducer.remove(topic)`, so that ECConsumers stay consistent.
-- A source note observes that `ECConsumer._consumer_handler()`
-  (`share.py`) must handle list and dict values correctly. `(add ...)`
-  appears to fail where `(update ...)` works, although the Dashboard
-  ends up correct.
-- The standard `log_level` change handler is wired through
-  `_ec_producer_change_handler()`, so the Recorder's own logging is
-  remotely adjustable like any other Service.
-- The source header asks why a Python MQTT client
-  `subscribe("+/+/+/+/log")` (leading wildcard, no namespace) does not
-  work. That is why the filter defaults to the explicit namespace prefix.
+- **Bounded memory.** An LRU cache of topics, with one ring buffer for each
+  topic. An evicted topic loses its shared state, and its stored records stay.
+- **Order of a write.** A record waits in memory until the next flush, each
+  `write_period`. An abrupt stop loses these records only.
+- **Start.** The ring buffers are filled from the newest 8 files, so the time
+  that a start takes has a bound.
+- **Signals.** `SIGTERM` and Ctrl-C are a normal stop. Their handler raises no
+  exception, because a signal can arrive during a write.
+- **Reports.** The Recorder records its own log, so the rate of its warnings
+  about the store and about requests has a limit.
+- **Corrections are sent by a timer.** `ECProducer` calls its handlers before
+  it publishes the write of a client. A correction in the handler would arrive
+  first, and each consumer would keep the refused value.
 
 ### CRC card
 
 | Class | Responsibilities | Collaborators |
 |-------|------------------|---------------|
-| `Recorder` (Interface) | Declare `record_start` and `record_stop` | `Actor` (parent Interface) |
-| `RecorderImpl` | Subscribe to each filter; hold an LRU cache of per-topic ring buffers; remove an evicted topic's shared state; republish the newest record of each topic | `LRUCache` (utilities); `collections.deque`; `ECProducer` ([Share](share.md)); `FunctionGate` |
+| `Recorder` (Interface) | Declare the functions that a client can use | `Actor` (parent Interface) |
+| `RecorderImpl` | Subscribe to each filter; keep the newest records in memory; store each log record; answer `read` and `list`; show its state | `RecordStore`; `LRUCache` (utilities); `ECProducer` ([Share](share.md)); `FunctionGate`; `main/response.py` |
+| `RecordStoreFileImpl` | Keep records in files, in order, with a checksum for each line | `StorageFileImpl` |
+| `ResponseReader` | Read one reply, and say if it is complete | `Process` |
+| `LogModel` | Merge earlier records with live ones, with no duplicates | none |
 
-## Specification: `recorder:1` (approved, not in the source yet)
+## Specification: `recorder:1`
 
-This section is the contract for the next version of the Recorder. The
-sections above describe the source of today, `recorder:0`. The design and its
-reasons are in the [plan](../design/recorder/recorder_mvp_plan.md). The form
+This section is the contract of the Recorder. The functions `add`, `update` and
+`redact`, and their sub-commands, are not in the source yet. The tables show
+the Epic that makes each part. The design and its reasons are in the [plan](../design/recorder/recorder_mvp_plan.md). The form
 of the records on disk, and each shared variable, are in
 [record form](../design/recorder/record_form.md). A change to this contract
 needs the project lead's approval.
@@ -415,26 +390,20 @@ line", of the plan has each option.
 
 ## Current limitations and roadmap
 
-From the source `To Do` list and inline notes:
-
+- `add`, `update` and `redact` are not in the source yet. The kind `history` has
+  no records until then
+- No size limit and no expiry. Storage stops at `storage_free`
 - Replay, which `s_02_InterfaceComposition` says lands here
 - A recording identity of its own, instead of the filter
 - The shared state carries the newest record of each topic, and not the
   whole ring buffer. A depth of 128 is about 8 KB for each record
   published, to each attached consumer. Thus this waits on a design that
   sends no large message for each log record
-- LRU eviction does not remove the evicted topic's shared-state entry
-  (needs a `popitem()` handler plus `ECProducer.remove(topic)`)
-- Statistics: LRU cache length, total and per-second message rates
-- Parser robustness for log payloads with special characters — the
-  space / parenthesis substitution is an interim HACK. Canonical
-  S-expressions are the suggested fix
-- No remote method API yet — the Interface is an empty placeholder
 
 ## Related concepts
 
 - [Design overview](design_overview.md)
-- [Service](service.md) — the Recorder is a plain Service
+- [Service](service.md) — the parent of each Actor
 - [Share](share.md) — ECProducer shared state is the Recorder's output
 - [Registrar](registrar.md) — must be running for the Recorder to appear
 - [Dashboard](dashboard.md) — the usual way to view recorded logs

@@ -6,6 +6,7 @@
 # ~~~~~
 # pytest src/aiko_services/tests/integration/test_recorder_mqtt.py
 
+import json
 import signal
 import time
 
@@ -13,7 +14,7 @@ import pytest
 
 from aiko_services.main.utilities import get_hostname
 from aiko_services.tests.integration.mqtt_server import (
-    MqttServer, requires_mosquitto, wait_for
+    REGISTRAR, MqttServer, requires_mosquitto, wait_for
 )
 
 pytestmark = requires_mosquitto
@@ -122,7 +123,8 @@ def ready_line(server, process):
     """The value that a process shows after "READY" """
 
     lines = wait_for(lambda: [line for line in
-        server.output(process).splitlines() if line.startswith("READY")], 10)
+        server.output(process).splitlines() if line.startswith("READY ") and
+        len(line.split()) == 2 and server.output(process).endswith("\n")], 10)
     assert lines, server.output(process)
     return lines[0].split()[1]
 
@@ -185,3 +187,100 @@ def test_the_end_of_a_process_is_marked(server, end):
     assert wait_for(is_marked, 10), server.output(recorder)
     time.sleep(0.2)
     assert replies.payloads()[-1].count("ended ended") == 1
+
+# The command -------------------------------------------------------------- #
+
+COMMAND = STORE[:2]
+
+# A shell makes the processes that it starts with "&" ignore Ctrl-C, and a
+# test can be one of these
+CTRL_C = ("-c", "import signal; signal.signal(signal.SIGINT, "
+          f"signal.default_int_handler); {COMMAND[1]}")
+
+def shown_lines(server, process):
+    return [line.rpartition(" ")[2]
+            for line in server.output(process).splitlines()]
+
+def test_the_command_with_a_registrar(server):
+    """Discovery, "read", "read -f", "list" and "exit", as a person uses
+    them.  The records are there after the Recorder starts again"""
+
+    boot = server.collect(f"{server.namespace}/service/registrar")
+    registrar = server.start(*REGISTRAR)
+    assert wait_for(lambda: any("found" in payload
+        for payload in boot.payloads()), 10), server.output(registrar)
+    recorder, _ = start_recorder(server)
+    source = f"{server.namespace}/a/1/0/log"
+    for number in range(5):
+        server.publish(source, f"text {number}")
+
+    follow = server.start(*CTRL_C, "read", "-f", "-n", "2", source)
+    assert wait_for(lambda: len(shown_lines(server, follow)) == 2, 10),  \
+        server.output(follow)
+    server.publish(source, "text 5")
+    assert wait_for(lambda: shown_lines(server, follow) == ["3", "4", "5"],
+        5), server.output(follow)
+    follow.send_signal(signal.SIGINT)
+    assert follow.wait(timeout=5) == 0, server.output(follow)
+
+    leave = server.start(*COMMAND, "exit")
+    assert leave.wait(timeout=10) == 0, server.output(leave)
+    assert recorder.wait(timeout=10) == 0, server.output(recorder)
+    missing = server.start(*COMMAND, "read", "-t", "1")
+    assert missing.wait(timeout=10) == 1
+    assert "no Recorder answered" in server.output(missing)
+
+    start_recorder(server)
+    for arguments, expected in (
+        (["read", source], list("012345")), (["list", source], None)):
+        process = server.start(*COMMAND, *arguments)
+        assert process.wait(timeout=10) == 0, server.output(process)
+        if expected:
+            assert shown_lines(server, process) == expected
+        else:
+            assert source in server.output(process)
+
+def test_no_mqtt_server(server):
+    server.stop_server()
+    process = server.start(*COMMAND, "read", "-t", "1")
+    assert process.wait(timeout=30) == 1
+    assert "no connection to the MQTT server" in server.output(process)
+
+WRITER = """
+import sys, time
+from aiko_services.main import *
+from aiko_services.main import recorder
+from aiko_services.main import record_store
+
+record_store.record_store_args.__defaults__ = (4096, False)
+store = recorder.open_store("file:store")["record_store"]
+for number in range(int(sys.argv[1])):
+    store.add("log", "a/b/1/0/log", f"text {number}")
+    if number % 20 == 0:
+        store.flush()
+        time.sleep(0.02)
+assert store.close()
+"""
+
+def test_follow_while_files_close(server):
+    """"read -b -f" has no lock.  It goes to each next file, and gives each
+    record one time"""
+
+    first = server.start("-c", WRITER, "1")
+    assert first.wait(timeout=10) == 0, server.output(first)
+    follow = server.start(*COMMAND, "read", "-b", "-f", "--store",
+        "file:store", "a/+/+/+/log", "--json")
+    assert wait_for(lambda: server.output(follow), 10)
+
+    writer = server.start("-c", WRITER, "3000")
+    assert writer.wait(timeout=60) == 0, server.output(writer)
+
+    expected = [f"text {number}" for number in (0, *range(3000))]
+    def texts():
+        return [json.loads(line)["text"]
+                for line in server.output(follow).splitlines()]
+    assert wait_for(lambda: len(server.output(follow).splitlines()) >=
+        len(expected), 10)
+    assert texts() == expected
+    assert len(list((server.directory / "store/log").glob("*.index"))) > 20
+    assert writer.returncode == 0 and follow.poll() is None
