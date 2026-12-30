@@ -5,8 +5,8 @@ the project lead reviewed it. Section 10.6, "What E0 corrected", has the
 differences between this plan and the specification of E0. Section 10.7, "The
 project lead's review of E0", has the decisions of that review. The form on
 disk is in [record form](record_form.md), and the playbooks start at the
-[common steps](playbook_common.md). Epics E1 and E2 are done. No
-other Epic starts without approval.
+[common steps](playbook_common.md). Epics E1 and E2 are done. Epic E3 is done,
+but for its tests on a Raspberry Pi. No other Epic starts without approval.
 
 **Summary.** In this MVP, the Recorder keeps two kinds of record on disk:
 log records, and the history of Services that are gone. Later it can keep
@@ -97,6 +97,8 @@ Not in this MVP:
 | D39 | `aiko_recorder` has no default sub-command: `aiko_recorder run` starts it. This changes "What operates today continues" in section 4.16. `aiko_registrar` does not change: `run` stays optional and the default (2026-12-30) | Section 4.16. No release has `aiko_recorder`. Each release has `aiko_registrar`, so a change there needs a plan (section 9, item 29) |
 | D40 | `ECProducer` and `ECConsumer` permit a `.` in a key, as `%2E` in the item name. This is not a third level (2026-12-30) | `ec_item_name()` in `main/share.py`. Section 9, item 19 stays as it is |
 | D41 | `Storage` and HyperSpace get a safe posture, which only reads. `--safe` and `--unsafe` select it, as for `aiko_process run`. `--safe` is the default immediately, with no period of deprecation. This is a security correction, and the first work after the MVP (2026-12-30) | Section 9, item 30 |
+| D42 | When storage is `stopped`, each record that is not stored uses a number, so `read` shows `records absent` (Q22, 2026-12-30) | R2. Record form, section 2, "Records that are not stored" |
+| D43 | The Recorder has at most 64 filters. `record_start` refuses one more, with a warning (Q23, 2026-12-30) | R12. The same maximum as for the sources of one request |
 
 ## 3. What the source does today
 
@@ -1340,7 +1342,9 @@ changes nothing (section 4.16, "Command line"). `storage.damaged` and
 The checksum costs 0.2 µs for each record. To examine 8 MB at start takes 67
 ms. One flush took about 10 ms in this test, and 39 ms in an earlier one. The
 prototype did not include rules 6 to 8, a real power failure or an SD card.
-T3.11 does those on a Raspberry Pi.
+T3.11 tested the real Recorder, with all the rules, on the Mac: 200 stops with
+`SIGKILL`, and no confirmed record lost ([record form](record_form.md), section
+7). A real power failure and an SD card wait for a Raspberry Pi.
 
 *If a flush is slow on an SD card.* A flush stops the event loop while it
 operates. If T3.12 measures more than 50 ms for the usual flush, a writer
@@ -1912,7 +1916,9 @@ Dashboard they are keys on the Log page.
 ## 7. Open questions
 
 None. The project lead answered Q1 to Q20 on 2026-12-29, and Q21, about the
-removal of old records, on 2026-12-30 (D38). A new question goes here.
+removal of old records, on 2026-12-30 (D38). The review of E3 gave Q22 and
+Q23, which the project lead answered on 2026-12-30 (D42, D43). A new question
+goes here.
 
 ## 8. Risks
 

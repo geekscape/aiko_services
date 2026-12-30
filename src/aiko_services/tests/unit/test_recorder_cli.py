@@ -101,6 +101,9 @@ def test_there_is_no_default_command(command, runs, arguments):
     assert runs == []
     assert "Usage:" in result.result.output + result.error
 
+def test_help_names_no_default_command(command):
+    assert "default sub-command" not in command("run", "--help").result.stdout
+
 def test_help_shows_each_command(command, runs):
     result = command("--help")
     assert result.status == 0 and runs == []
@@ -212,6 +215,37 @@ def test_list_the_store(command, store):
     assert [json.loads(line)["source"] for line in result.lines] == [B]
     assert len(command("list", "-b", "--store", store, "-k",
         "history").lines) == 1
+
+def test_follow_shows_absent_records_one_time(start):
+    """The newest record is damaged, and only a mark follows it"""
+
+    actor = start()
+    deliver(actor, A, "one", "two")
+    actor.close_store()
+    with open("log/0", "r+b") as file:
+        data = file.read()
+        file.seek(data.index(b"two"))
+        file.write(b"TWO")
+    writer = start()
+    reader = recorder_cli.StoreReader(
+        writer._store, "log", ["*"], recorder_cli.RecordFilter())
+
+    shown = list(reader.all())
+    assert ["absent" in str(record) for record in shown] == [False, True]
+    for _ in range(3):
+        assert list(reader.later()) == []
+    deliver(writer, A, "three")
+    writer._write_timer()
+    later = list(reader.later())
+    assert len(later) == 1 and "three" in str(later[0])
+
+def test_json_has_no_control_character(command, start, tmp_path):
+    actor = start(tmp_path / "store")
+    deliver(actor, A, "\x9b31m caf\u00e9")
+    actor.close_store()
+    line, = command("read", "-b", "--store", "file:store", "--json").lines
+    assert line.isascii()
+    assert json.loads(line)["text"] == "\x9b31m caf\u00e9"
 
 def test_the_store_is_not_changed(command, store, tmp_path):
     def contents():

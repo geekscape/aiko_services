@@ -236,8 +236,31 @@ def test_low_space_stops_storage_and_starts_it_again(start, disk):
     actor._write_timer()
     assert actor.share["storage"]["state"] == "storing"
     deliver(actor, A, "four")
+    expected = [("one", None), (2, "absent"), ("four", None)]
+    assert [(record.payload, record.flag)
+            for record in actor._store.read("log")] == expected
+    actor.close_store()
+
+    actor = start()                                  # also after a start
+    assert [(record.payload, record.flag)
+            for record in actor._store.read("log")] == expected
+
+def test_a_long_stop_of_storage_has_a_bound(start, disk, monkeypatch):
+    """The numbers that are used without a record have a maximum"""
+
+    monkeypatch.setattr(record_store_module, "NUMBERS_SKIPPED", 10)
+    actor = start()
+    deliver(actor, A, "one")
+    disk["free"] = 1
+    for _ in range(3):
+        actor._write_timer()
+        deliver(actor, A, *["text"] * 10)
+    assert metric(actor, "not_stored") == 30
+    disk["free"] = 50
+    actor._write_timer()
+    deliver(actor, A, "two")
     assert [record.payload for record in actor._store.read("log")] ==  \
-        ["one", "four"]
+        ["one", 10, "two"]
 
 @pytest.mark.parametrize("name", ["write", "flush", "flush_paths"])
 def test_a_disk_fault_does_not_stop_the_recorder(start, host, name):
@@ -571,7 +594,8 @@ STATE_WRITES = [
     "(remove metrics)", "(update filters (a))", "(remove filters)",
     "(update registrar a/b/1/1)", "(add registrar a/b/1/1)",
     f"(update lru_cache.{A} x)", f"(remove lru_cache.{A})",
-    f"(add lru_cache.{B} x)", "(update lru_cache x)", "(remove lru_cache)"]
+    f"(add lru_cache.{B} x)", "(update lru_cache x)", "(remove lru_cache)",
+    "(add metrics.other 1)", "(update storage.other x)"]
 
 @pytest.mark.parametrize("payload", STATE_WRITES)
 def test_a_write_to_a_state_variable_has_no_effect(start, consume, payload):
@@ -694,6 +718,36 @@ def test_two_processes_with_one_topic_path(start):
     actor = start()                                  # also after a start
     deliver(actor, "aikotest/host/1/0/state", "(absent)")
     assert lines(actor) == expected
+
+def test_an_absent_after_an_abrupt_stop_adds_no_second_mark(start):
+    actor = start()
+    deliver(actor, A, "text")
+    deliver(actor, "aikotest/host/1/0/state", "(absent)")
+    actor._write_timer()
+    for _ in range(2):
+        os.close(actor._store_lock)                  # with no stop mark
+        actor._store = None
+        actor = start()
+        deliver(actor, "aikotest/host/1/0/state", "(absent)")
+    assert [flag for _, flag in lines(actor)] ==  \
+        ["text", "ended", "abrupt", "abrupt"]
+
+def test_an_absent_of_a_process_with_many_sources(start, monkeypatch):
+    """Each source is examined before the first mark waits, so the marks do
+    not make the next read longer"""
+
+    actor = start()
+    sources = [f"aikotest/host/1/s{index}/log" for index in range(200)]
+    for source in sources:
+        deliver(actor, source, "text")
+    waiting = []
+    read = actor._store.read
+    monkeypatch.setattr(actor._store, "read", lambda *arguments:
+        waiting.append(actor._store.waiting()) or read(*arguments))
+    deliver(actor, "aikotest/host/1/0/state", "(absent)")
+    assert waiting == [0] * len(sources)
+    assert [line for line in lines(actor) if line[1] == "ended"] ==  \
+        [(source, "ended") for source in sources]
 
 @pytest.mark.parametrize("topic, payload", [
     ("aikotest/host/3/0/state", "(absent)"),         # it has no record

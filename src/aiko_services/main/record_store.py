@@ -63,7 +63,7 @@ NAME_SIZE = 256                      # characters of a source or a key
 NUMBER_JUMP = 200_000
 PENDING_LINES = 32_768               # records that wait for flush()
 PENDING_SIZE = FILE_SIZE             # bytes
-NUMBERS_SKIPPED = 16_384             # numbers with no record, for one fault
+NUMBERS_SKIPPED = 16_384             # with no record, until the next write
 
 RETRY_MAXIMUM = 60.0                 # seconds between attempts after an error
 
@@ -290,6 +290,12 @@ class RecordStore(Interface):
 
         "source" and "key" have 1 to 256 characters, with no control
         character and no colon at the end.  If not, it is a ValueError"""
+
+    @abstractmethod
+    def skip(self, kind):
+        """A record that the caller does not store uses a number, so that
+        read() shows an absent record.  At most 16,384 of them do this until
+        the next flush() that writes a record"""
 
     @abstractmethod
     def list(self, kind):
@@ -557,6 +563,10 @@ class RecordStoreFileImpl(RecordStore):
         if isinstance(payload, str):
             payload.encode("utf-8")            # else a ValueError
         return sequence.add(source, payload, key)
+
+    def skip(self, kind):
+        self._check_write()
+        self._sequence(kind).skip()
 
     def list(self, kind):
         return self._sequence(kind).list()
@@ -852,7 +862,6 @@ class _Sequence:
         self._load()
         last = self._files[-1] if self._files else None
         numbers = [contents.last for contents in self._closed.values()]
-        numbers += self._starts
         if last is not None and last not in self._closed:
             self._active = self._contents_of(last)
             if self._active.last is not None:
@@ -861,6 +870,14 @@ class _Sequence:
         numbers += [_target_of(_read_piece(piece))
                     for piece in self._changes.values()]
         in_use = self._active is not None and last == self._highest
+
+        # The "start" line in the summary comes before the mark.  A kill
+        # between them leaves a number that was never a line
+        previous = max(numbers, default=-1)
+        newest = max(self._starts, default=-1)
+        if newest > previous:
+            previous = max(previous, self._starts[newest][1])
+            numbers.append(newest)
 
         # The summary is on the disk before the first record.  If it is there
         # and no line is, then lines were lost
@@ -879,7 +896,7 @@ class _Sequence:
             else:
                 self._leave_active()
         else:
-            self._start_after_abrupt_stop(in_use)
+            self._start_after_abrupt_stop(in_use, previous)
         self.flush()
 
     def _continue_active(self):
@@ -904,13 +921,14 @@ class _Sequence:
         if not in_use:
             self._highest += 1
 
-    def _start_after_abrupt_stop(self, in_use):
+    def _start_after_abrupt_stop(self, in_use, previous):
+        """"previous" is the largest number of a line"""
+
         if in_use and self._active.damaged == 0:
             self._continue_active()
         else:
             self._leave_active()
             self._skip_lost_files(in_use)
-        previous = self._next_number - 1
         self._next_number += NUMBER_JUMP
         at = self._host.now()
         self._starts[self._next_number] = (at, previous)
@@ -1217,17 +1235,25 @@ class _Sequence:
         if len(data) > self._file_size:
             self._not_stored += 1
             return None
-        if len(self._pending) >= PENDING_LINES or  \
-            self._pending_size + len(data) > PENDING_SIZE:
+        if self._is_full(data) and not self._error:
+            self.flush()                       # they arrived in one period
+        if self._is_full(data):
             self._not_stored += 1
-            if self._skipped < NUMBERS_SKIPPED:
-                self._skipped += 1             # a reader sees absent records
-                self._next_number += 1
+            self.skip()
             return None
         self._append(data)
         if not self._exposed:
             self.flush()
         return number
+
+    def skip(self):
+        if self._skipped < NUMBERS_SKIPPED:
+            self._skipped += 1                 # a reader sees absent records
+            self._next_number += 1
+
+    def _is_full(self, data):
+        return len(self._pending) >= PENDING_LINES or  \
+            self._pending_size + len(data) > PENDING_SIZE
 
     def _append(self, data):
         self._pending.append((read_line(data[:-1]), data))
@@ -1540,6 +1566,9 @@ class _Sequence:
 
         if index.first is None or index.absent or index.damaged:
             return False
+        if is_newest and view.is_enough() and index is self._active:
+            view.is_part = True                # the records that wait
+            return True
         offsets = sorted(offset for source in view.sources
             for offset in index.offsets.get(source, ()))
         need = view.need() if is_newest else None

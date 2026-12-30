@@ -113,7 +113,8 @@ advice. The exit status is 0, 1 or 2, for a script or a monitor.
   because that Registrar sends no `(absent)` of its own.
 - *A problem with the disk does not stop the Recorder.* It continues in
   memory. `storage.state` shows `fault`, or `stopped` when there is little free
-  space, and `metrics.not_stored` counts the records.
+  space, and `metrics.not_stored` counts the records. When storage continues,
+  `read` shows `records absent` at that place.
 - *One Recorder for each store.* A second one does not start. To run
   one Recorder for each site is sufficient.
 - *A host name with dots.* In the name of a shared variable, each dot of a
@@ -255,7 +256,7 @@ Services, for example the Registrar. The functions `add`, `read`, `list`,
 | `list(topic_response, kind, sources)` | New, from E3 |
 | `update(topic_response, kind, changes)` | New, from E6. Denied with no `--allow_change` |
 | `redact(topic_response, kind, numbers)` | New, from E6. Denied with no `--allow_change` |
-| `record_start(topic_path_filter)` | None |
+| `record_start(topic_path_filter)` | At most 64 filters. The Recorder refuses one more, with a warning (D43) |
 | `record_stop(topic_path_filter)` | It stops recording, and the stored records stay |
 | `exit()` | New. It ends the process, after a normal stop of the store. `aiko_recorder exit` sends `(exit)` |
 | `stop()` | Refused. It is not on the allow list, because `exit` has the one name for this function |
@@ -289,7 +290,8 @@ The allow list (P12) has `set_log_level` and each function except `stop`.
 - `add` has 1 to 64 records in one request. `update` and `redact` have 1 to
   4,096.
 - If `COUNT` and `DURATION` are both given, the smaller result applies.
-  `reply_limit` applies after them.
+  `reply_limit` applies after them. It is the largest number of items in one
+  reply, and it includes the marks. The oldest items are omitted.
 
 ### Replies
 
@@ -404,6 +406,8 @@ line", of the plan has each option.
 - `add`, `update` and `redact` are not in the source yet. The kind `history` has
   no records until then
 - No size limit and no expiry. Storage stops at `storage_free`
+- After a write error, `list` can count a record two times, because two files
+  have it. `read` gives it one time
 - Replay, which `s_02_InterfaceComposition` says lands here
 - A recording identity of its own, instead of the filter
 - The shared state carries the newest record of each topic, and not the

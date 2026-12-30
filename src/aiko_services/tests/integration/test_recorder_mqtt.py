@@ -188,7 +188,10 @@ def test_a_receiver_that_stops_for_1_s_gets_4096_records(server):
     finally:
         reader.send_signal(signal.SIGCONT)
 
-    assert wait_for(lambda: "REPLY" in server.output(reader), 15)
+    def is_shown():                                  # the complete line
+        output = server.output(reader)
+        return "REPLY" in output and output.endswith("\n")
+    assert wait_for(is_shown, 15), server.output(reader)
     line, = [line for line in server.output(reader).splitlines()
              if line.startswith("REPLY")]
     assert line.split()[:4] == ["REPLY", "True", "4096", "4096"]

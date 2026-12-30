@@ -108,6 +108,15 @@ def test_reply_limit_changes_while_it_operates(start, ask):
     assert actor.share["reply_limit"] == 7
     assert len(ask(actor, "read", "log", ["*"], "*", "*")[1].items) == 7
 
+def test_reply_limit_includes_the_marks(start, ask):
+    actor = start(reply_limit=5)
+    for index in range(20):
+        deliver(actor, f"aikotest/host/1/s{index}/log", "text")
+    deliver(actor, "aikotest/host/1/0/state", "(absent)")
+    items = ask(actor, "read", "log", ["*"], 1, "*")[1].items
+    assert [item[0] for item in items] ==  \
+        [f"aikotest/host/1/s{index}/log" for index in range(15, 20)]
+
 def test_a_filter_with_wildcards(start, ask):
     actor = start()
     for topic in (A, B, HOST_2):

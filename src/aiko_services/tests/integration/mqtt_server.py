@@ -18,6 +18,7 @@
 #   stop(process, timeout)          SIGTERM, then SIGKILL after "timeout"
 #   kill(process)                   SIGKILL
 #   output(process)                 the standard output and error, as text
+#   command(), environment()        for a process that a test starts itself
 #   stop_server()                   stop "mosquitto"
 #   start_server(keep_retained)     start "mosquitto" on the same port
 #   publish(topic, payload, retain) returns when the server has the message
@@ -43,6 +44,7 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import site
 import socket
@@ -67,6 +69,7 @@ REGISTRAR = ("-c", "from aiko_services.main.registrar import main; main()")
 _HOST = "127.0.0.1"
 _MOSQUITTO_PATHS = ["/opt/homebrew/sbin", "/usr/local/sbin", "/usr/sbin"]
 _PORT_ATTEMPTS = 5
+_RUNNING = re.compile(rb"mosquitto version \S+ running")
 _SOURCE = Path(__file__).resolve().parents[3]    # the directory of the package
 _TIMEOUT = 10.0                                  # seconds
 
@@ -225,10 +228,11 @@ class MqttServer:
                 stderr=subprocess.STDOUT)
 
         # A connection test can reach another process that holds the port.
-        # Only the log shows that this server is the one that listens
+        # Only the log shows that this server is the one that listens.  Its
+        # first line can be "running mosquitto as user", which is too early
         def settled():
             return self._server.poll() is not None  \
-                or b" running" in log.read_bytes()
+                or _RUNNING.search(log.read_bytes())
 
         if not wait_for(settled) or self._server.poll() is not None:
             _stop_process(self._server)
@@ -258,7 +262,12 @@ class MqttServer:
             _stop_process(self._server)
             self._server = None
 
-    def _environment(self, variables):
+    def command(self, *arguments):
+        return [sys.executable, *arguments]
+
+    def environment(self, **variables):
+        """The environment of a process that uses this server"""
+
         environment = {name: value for name, value in os.environ.items()
                        if not name.startswith("AIKO_")}
         environment.update(
@@ -277,8 +286,8 @@ class MqttServer:
 
         output = self.directory / f"process_{len(self._outputs) + 1}.log"
         with open(output, "wb") as output_file:
-            process = subprocess.Popen([sys.executable, *arguments],
-                cwd=self.directory, env=self._environment(variables),
+            process = subprocess.Popen(self.command(*arguments),
+                cwd=self.directory, env=self.environment(**variables),
                 stdin=subprocess.DEVNULL, stdout=output_file,
                 stderr=subprocess.STDOUT)
         self._outputs[process] = output

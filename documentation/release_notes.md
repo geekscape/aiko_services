@@ -297,6 +297,11 @@ sections are.
   dispatch that denies by default, and each record published as it
   arrived
 
+* The Recorder keeps log records on disk, and has them after it starts
+  again.  A record that it confirmed stays after an abrupt stop of the
+  process.  The *aiko_recorder* sub-commands are *run*, *exit*, *list*,
+  *read* and *doctor*
+
 * The Aiko Dashboard moves to *src/aiko_services/ide/tui/dashboard*.  It
   gains pages for the ProcessManager, the Recorder, a Category and the
   HyperSpace.  A ProcessManager definition can be held in a Category

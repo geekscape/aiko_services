@@ -359,6 +359,17 @@ def test_recording_the_same_filter_twice_changes_nothing(recorder):
 
     assert actor.share["filters"] == [TOPIC]
 
+def test_the_number_of_filters_has_a_maximum(recorder):
+    actor = recorder()
+    names = [TOPIC, *(f"aiko/{index}/+/+/log" for index in range(63))]
+    for name in [*names, "aiko/other/+/+/log", *names]:
+        actor.record_start(name)
+    assert actor.share["filters"] == names
+
+    actor.record_stop(TOPIC)                         # there is space again
+    actor.record_start("aiko/other/+/+/log")
+    assert actor.share["filters"] == [*names[1:], "aiko/other/+/+/log"]
+
 def test_a_filter_is_stopped(recorder):
     actor = recorder()
     actor.record_start("aiko/+/+/+/out")

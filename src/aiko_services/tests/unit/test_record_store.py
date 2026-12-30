@@ -383,6 +383,32 @@ def test_a_kill_just_after_a_normal_start_is_an_abrupt_stop(make):
     assert store.add("log", A, "new") > seen.number
     store.close()
 
+class KilledBeforeTheMark(FlushIsFast):
+    """The process ends after the "start" line, and before its mark"""
+
+    def write(self, file, data):
+        if b" abrupt " in data:
+            raise SystemExit
+        super().write(file, data)
+
+@pytest.mark.parametrize("kills", [1, 2])
+def test_a_kill_before_the_abrupt_mark_is_not_a_lost_record(make, kills):
+    store = make()
+    first = store.add("log", A, "one")
+    store.flush()
+    kill(store)
+    for _ in range(kills):
+        with pytest.raises(SystemExit):
+            make(host=KilledBeforeTheMark())
+    store = make()
+    assert words(0) == ["record", "abrupt"]
+    assert lines_of(0)[-1].number == first + (kills + 1) * JUMP
+    assert lines_of(0)[-1].values[1] == first
+    for quick in (True, False):
+        assert store.check(quick)["log"]["absent"] == 0
+    assert [record.flag for record in store.read("log")] == [None, "abrupt"]
+    store.close()
+
 @pytest.mark.parametrize("name", ["write", "flush"])
 @pytest.mark.parametrize("cut", [0, 1, 60, 200, 100_000])
 def test_after_a_flush_error_the_file_changes(make, name, cut):
@@ -424,6 +450,39 @@ def test_a_full_disk_does_not_make_many_files(make):
     host.fail = set()
     assert store.flush() is True
     assert payloads(store.read("log")) == [str(n) for n in range(100)]
+    store.close()
+
+@pytest.mark.parametrize("count, text", [(1100, ""), (50, "x" * 1000)])
+def test_a_correct_disk_refuses_no_record(make, monkeypatch, count, text):
+    """More records than can wait arrive before the next flush()"""
+
+    monkeypatch.setattr(record_store_module, "PENDING_LINES", 500)
+    monkeypatch.setattr(record_store_module, "PENDING_SIZE", 20_000)
+    store = make(file_size=20_000)
+    for index in range(count):
+        assert store.add("log", A, f"{index} {text}") == index
+    report = store.check()["log"]
+    assert (report["not_stored"], report["absent"]) == (0, 0)
+    assert payloads(store.read("log")) ==  \
+        [f"{index} {text}" for index in range(count)]
+    store.close()
+
+def test_a_read_of_records_that_wait_reads_no_file(make, monkeypatch):
+    store = make()
+    for index in range(20):
+        store.add("log", A, str(index))
+    store.flush()
+    for index in range(20, 25):
+        store.add("log", A, str(index))
+    read = []
+    pieces_at = record_store_module._Sequence._pieces_at
+    monkeypatch.setattr(record_store_module._Sequence, "_pieces_at",
+        lambda self, name, offsets: read.extend(offsets) or
+            pieces_at(self, name, offsets))
+    assert payloads(store.read("log", [A], 5)) ==  \
+        ["20", "21", "22", "23", "24"]
+    assert read == []
+    assert payloads(store.read("log", [A], 6))[0] == "19"
     store.close()
 
 def test_the_attempts_after_an_error_have_a_delay(make):
