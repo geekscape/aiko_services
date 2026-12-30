@@ -36,7 +36,7 @@ before it stopped, without a connection to each process:
 
 ```bash
 aiko_registrar &
-aiko_recorder &
+aiko_recorder run &
 ```
 
 ```bash
@@ -49,14 +49,13 @@ aiko_recorder read --since 15m --level WARNING
 
 | Command | Function |
 |---|---|
-| `aiko_recorder [run] [OPTIONS] [TOPIC_PATH_FILTER]` | Run the Recorder |
+| `aiko_recorder run [OPTIONS] [TOPIC_PATH_FILTER]` | Run the Recorder |
 | `aiko_recorder exit` | Stop the Recorder, after its records are stored |
 | `aiko_recorder list [SOURCE ...]` | List the sources: number of records, first and last time |
 | `aiko_recorder read [SOURCE ...]` | Show stored records, oldest first |
 | `aiko_recorder doctor` | Examine the store and the Recorder, and change nothing |
 
-**`run`** is the default sub-command. An option first, or an argument with a
-`/`, also starts it. `TOPIC_PATH_FILTER` is an MQTT topic filter, and defaults
+**`run`** starts the Recorder. There is no default sub-command. `TOPIC_PATH_FILTER` is an MQTT topic filter, and defaults
 to `{namespace}/+/+/+/log`, the log topic of each process in the namespace.
 
 | Option | Function |
@@ -109,17 +108,16 @@ advice. The exit status is 0, 1 or 2, for a script or a monitor.
 - *Exactly as it arrived.* The Recorder adds its arrival time, and changes no
   character. The time of the sender is in the text.
 - *The end of a process.* A host uses a process id again, so one topic can have
-  the records of two processes. A line `process ended` divides them. The
-  primary [Registrar](registrar.md) has no such line, because its last will is
-  for a different topic.
+  the records of two processes. A line `process ended` divides them. For
+  the primary [Registrar](registrar.md), the Recorder uses `(primary absent)`,
+  because that Registrar sends no `(absent)` of its own.
 - *A problem with the disk does not stop the Recorder.* It continues in
   memory. `storage.state` shows `fault`, or `stopped` when there is little free
   space, and `metrics.not_stored` counts the records.
 - *One Recorder for each store.* A second one does not start. To run
   one Recorder for each site is sufficient.
-- *A host name with dots.* Records of `host.example.lan` are stored, but are
-  not in the shared state, because the name of a shared variable has two parts
-  at most.
+- *A host name with dots.* In the name of a shared variable, each dot of a
+  topic is `%2E`. The topic itself does not change.
 
 ### The Dashboard page
 
@@ -165,6 +163,8 @@ mosquitto_pub -t <topic_path>/in -m "(record_start aiko/+/+/+/out)"
 - Two filters can agree with one message. It is recorded one time. The Recorder
   joins filters that overlap into one wider subscription, and ignores a
   message that agrees with none of its filters.
+  `metrics.messages_ignored`, compared with `metrics.messages_received`, shows
+  if that subscription is too wide.
 - Deny by default (P12, ADR-023): only these functions and `set_log_level` are
   allowed. `stop` is refused.
 
@@ -202,9 +202,9 @@ publishes the value in force.
   exception, because a signal can arrive during a write.
 - **Reports.** The Recorder records its own log, so the rate of its warnings
   about the store and about requests has a limit.
-- **Corrections are sent by a timer.** `ECProducer` calls its handlers before
-  it publishes the write of a client. A correction in the handler would arrive
-  first, and each consumer would keep the refused value.
+- **Corrections.** The Recorder corrects a refused value in its `ECProducer`
+  handler. Consumers get the value of the client first, and then the correction
+  (see [Share](share.md)).
 
 ### CRC card
 
@@ -385,7 +385,7 @@ part. E3 makes it.
 ### Command line
 
 ```bash
-aiko_recorder [run] [OPTIONS] [TOPIC_PATH_FILTER]
+aiko_recorder run [OPTIONS] [TOPIC_PATH_FILTER]
 aiko_recorder exit
 aiko_recorder list   [-b] [SOURCE ...]
 aiko_recorder read   [-b] [-f] [-n COUNT] [--since TIME] [SOURCE ...]

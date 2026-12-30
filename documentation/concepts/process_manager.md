@@ -191,7 +191,7 @@ comes after is one definition entry, as JSON — the object form that
 
 ```
 process:{"enabled": true, "command": "aiko_registrar run"}
-process:{"enabled": false, "command": "aiko_recorder", "cwd": "/home/x"}
+process:{"enabled": false, "command": "aiko_recorder run", "cwd": "/home/x"}
 ```
 
 The Entry's `lifecycle_manager_url` names the ProcessManager that runs the

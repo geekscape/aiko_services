@@ -13,7 +13,7 @@ source:
 related: [design_overview, process, actor, component, context, hook,
   registrar, discovery, share, message, transport]
 version: "0.6"
-last_updated: 2026-08-01
+last_updated: 2026-12-30
 ---
 
 # Service
@@ -128,6 +128,9 @@ namespace/hostname/process_id/service_id            # topic_path
 ├── .../log         # log records
 └── .../state       # shared state changes (ECProducer publishes here)
 ```
+
+With `register_service=False` there is no topic path, and each of these topics
+is `None`. The Service then subscribes to nothing, so no client can call it.
 
 **The descriptive data structures:**
 

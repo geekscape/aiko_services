@@ -43,7 +43,6 @@ def test_a_private_server():
     with MqttServer() as server:
         assert server.port != 1883
         assert server.host == "127.0.0.1"
-        assert server.namespace.startswith("aikotest_")
         collector = server.collect("test/topic")
         server.publish("test/topic", "(hello)")
         assert wait_for(lambda: collector.messages)
@@ -76,26 +75,36 @@ def test_no_process_stays():
     assert not any(_exists(process.pid) for process in processes)
     assert not directory.exists()
 
-def test_the_environment_of_a_process(monkeypatch):
+@pytest.mark.parametrize("namespace", [None, "aikotest"])
+def test_the_environment_of_a_process(monkeypatch, namespace):
+    """With AIKO_NAMESPACE unset, a process has the default namespace"""
+
     monkeypatch.setenv("AIKO_MQTT_HOST", "other.invalid")
     monkeypatch.setenv("AIKO_MQTT_PORT", "1883")
-    monkeypatch.setenv("AIKO_NAMESPACE", "aiko")
+    if namespace:
+        monkeypatch.setenv("AIKO_NAMESPACE", namespace)
+    else:
+        monkeypatch.delenv("AIKO_NAMESPACE", raising=False)
     monkeypatch.setenv("AIKO_USERNAME", "user")
     script = ("import os, aiko_services\n"
               "for name in sorted(os.environ):\n"
               "    if name.startswith('AIKO_'):\n"
               "        print(f'{name}={os.environ[name]}')\n"
+              "from aiko_services.main.utilities import get_namespace\n"
+              "print(get_namespace(), os.path.expanduser('~'))\n"
               "print(aiko_services.__file__)\n")
     with MqttServer() as server:
         process = server.start("-c", script,
-            AIKO_LOG_MQTT="false", AIKO_NAMESPACE="aiko")
+            AIKO_LOG_MQTT="false", AIKO_NAMESPACE="other", HOME="/other")
+        directory = server.directory
         assert process.wait(timeout=30) == 0, server.output(process)
         lines = server.output(process).splitlines()
-    assert lines[:-1] == [
+    assert lines[:-2] == [
         "AIKO_LOG_MQTT=false",
         "AIKO_MQTT_HOST=127.0.0.1",
         f"AIKO_MQTT_PORT={server.port}",
-        f"AIKO_NAMESPACE={server.namespace}"]
+        *([f"AIKO_NAMESPACE={namespace}"] if namespace else [])]
+    assert lines[-2] == f"{namespace or 'aiko'} {directory}"
     assert lines[-1].startswith(str(mqtt_server._SOURCE) + os.sep)
 
 def test_a_registrar_uses_the_private_server():

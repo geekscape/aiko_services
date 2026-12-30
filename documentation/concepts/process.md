@@ -12,7 +12,7 @@ source:
 related: [design_overview, event, connection, message, service, actor,
   registrar, discovery, share, process_manager]
 version: "0.6"
-last_updated: 2026-08-01
+last_updated: 2026-12-30
 ---
 
 # Process
@@ -212,6 +212,11 @@ Design points:
 - `add_message_handler(..., binary=True)` gives the payload as bytes, for that
   handler only. For each other handler, a payload that is not UTF-8 text is
   ignored, with a warning.
+- `aiko.process.message_counts` counts the messages that arrived: `received`,
+  `handled` and `ignored`. A handler that does not use a message returns
+  `MESSAGE_IGNORED`. A message is `ignored` if no handler used it: each one
+  returned that value or failed, or there was none. A large part of `ignored`
+  messages shows a subscription that is too wide.
 - **Suspected bug — Service id reuse**: `remove_service()` decrements
   `service_count`, which `add_service()` uses to mint ids — after
   add, add, remove, the next add reuses a live Service's id and topic path.

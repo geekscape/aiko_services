@@ -256,7 +256,6 @@ def test_a_bad_size_leaves_the_one_in_force(recorder, item_name, value):
     in_force = actor.share[item_name]
 
     actor._ec_producer_change_handler("update", item_name, value)
-    actor._correct_timer()
 
     assert actor.share[item_name] == in_force
     assert (item_name, in_force) in actor.ec_producer.updates

@@ -20,6 +20,7 @@ import time
 import pytest
 
 import aiko_services as aiko
+from aiko_services.main import MESSAGE_IGNORED, ec_item_name
 from aiko_services.main import record_store as record_store_module
 from aiko_services.main import recorder as recorder_module
 from aiko_services.main.record_store import read_line
@@ -27,6 +28,9 @@ from aiko_services.main.recorder import RecorderImpl, open_store
 from aiko_services.main.utilities import parse
 from aiko_services.tests.unit.test_record_store import Faulty
 from aiko_services.tests.unit.test_recorder import FakeECProducer
+
+# Percent of the real disk that must be free, for the tests that write to it
+STORAGE_FREE = os.environ.get("AIKO_TEST_STORAGE_FREE", "3")
 
 A = "aikotest/host/1/0/log"
 B = "aikotest/host/2/0/log"
@@ -178,19 +182,42 @@ def test_only_log_topics_go_to_the_store(start):
 
 def test_a_topic_with_a_dot(start):
     """A host name can have dots, and the name of a shared variable has two
-    parts at most.  An error is a new log record, which is recorded too"""
+    parts at most, so a dot in the topic is "%2E" there"""
 
     topic = "aikotest/host.example.lan/1/0/log"
     actor = start(lru_cache_size=1)
     actor.ec_producer = aiko.compose_instance(
         aiko.ECProducerImpl, aiko.ec_producer_args(actor, actor.share))
+    actor.ec_producer.add_handler(actor._ec_producer_change_handler)
     deliver(actor, topic, "one", "two")
+    assert actor.share["lru_cache"] == {topic: "two"}
+    actor.ec_producer.update(ec_item_name("lru_cache", topic), "x")
+    assert actor.share["lru_cache"] == {topic: "two"}
     deliver(actor, A, "three")                       # it evicts the topic
 
     assert list(actor.share["lru_cache"]) == [A]
     assert actor.share["metrics"]["records"] == 3
     assert [record.payload for record in actor._store.read("log")] ==  \
         ["one", "two", "three"]
+
+def test_a_message_that_no_filter_matches_is_ignored(start):
+    """A joined subscription can be wider than the filters"""
+
+    actor = start()
+    for topic, payload, expected in (
+        (A, "text", None), ("aikotest/host/1/0/out", "text", MESSAGE_IGNORED),
+        ("aikotest/host/9/0/state", "(absent)", None),
+        ("aikotest/host/9/0/state", "(other)", MESSAGE_IGNORED)):
+        assert actor._message_handler(
+            aiko.aiko, topic, payload.encode()) == expected
+
+    before = actor._state_of("metrics.messages_ignored")
+    aiko.aiko.process.message_counts["ignored"] += 1
+    try:
+        actor._publish_timer()
+        assert actor.share["metrics"]["messages_ignored"] == before + 1
+    finally:
+        aiko.aiko.process.message_counts["ignored"] -= 1
 
 def test_low_space_stops_storage_and_starts_it_again(start, disk):
     actor = start()
@@ -315,7 +342,7 @@ def test_a_change_of_write_period_moves_the_timer(start, monkeypatch):
     actor._ec_producer_change_handler("update", "write_period", "nan")
     actor._ec_producer_change_handler("update", "write_period", "0.01")
 
-    assert [call for call in calls if call[0] != actor._correct_timer] ==  \
+    assert calls ==  \
         [(actor._write_timer, None), (actor._write_timer, 0.5)]
     assert actor.share["write_period"] == 0.5
 
@@ -390,8 +417,8 @@ def run(tmp_path):
 
     def start_process(*arguments):
         process = subprocess.Popen(
-            [sys.executable, "-c", PROCESS, "--store", "file:store",
-             "--storage_free", "0", *arguments], cwd=tmp_path,
+            [sys.executable, "-c", PROCESS, "run", "--store", "file:store",
+             "--storage_free", STORAGE_FREE, *arguments], cwd=tmp_path,
             env=environment, stdin=subprocess.DEVNULL, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         processes.append(process)
@@ -505,8 +532,6 @@ def consume(start, monkeypatch):
         def send(payload):
             producer._producer_handler(
                 aiko.aiko, producer.topic_in, payload)
-            if actor._corrections:                   # it is a timer
-                actor._correct_timer()
             return consumer
         send("(share consumer 60 *)")
         return send
@@ -593,7 +618,8 @@ def test_a_value_that_is_not_available_is_absent(start):
     actor = start(store=False)
     actor._publish_timer()
     assert actor.share["storage"] == {"state": "none"}
-    assert sorted(actor.share["metrics"]) == ["evicted", "records", "topics"]
+    assert sorted(actor.share["metrics"]) == ["evicted", "messages_handled",
+        "messages_ignored", "messages_received", "records", "topics"]
     assert "registrar" not in actor.share
 
     actor = start()
@@ -685,6 +711,24 @@ def test_an_absent_of_a_topic_that_is_not_recorded(start, topic, payload):
     deliver(actor, topic, payload)
 
     assert "ended" not in [flag for _, flag in lines(actor)]
+
+def test_the_end_of_the_primary_registrar(start):
+    """Its last will is "(primary absent)", and not "(absent)".  Only the
+    Registrar that was the primary gets a mark"""
+
+    actor = start()
+    deliver(actor, A, "text")
+    deliver(actor, B, "text")
+    actor._registrar_handler("absent", None)         # none was found
+    assert "ended" not in [flag for _, flag in lines(actor)]
+
+    actor._registrar_handler("found", {"topic_path": "aikotest/host/1/1"})
+    assert lines(actor, A) == [(A, "text")]
+    actor._registrar_handler("absent", None)
+    actor._registrar_handler("absent", None)
+
+    assert lines(actor) == [(A, "text"), (B, "text"), (A, "ended")]
+    assert actor._registrar is None
 
 @pytest.mark.parametrize("state", ["stopped", "none"])
 def test_no_end_mark_when_nothing_is_stored(start, state):

@@ -13,7 +13,7 @@ source:
 related: [design_overview, service, actor, registrar, lease, connection,
   dashboard]
 version: "0.6"
-last_updated: 2026-09-28
+last_updated: 2026-12-30
 ---
 
 # Share (Eventual Consistency)
@@ -234,6 +234,12 @@ Key design points:
 
 ### Implementation notes
 
+- **A key that has a `.`**, for example a topic path with the host name
+  `host.example.lan`: use `ec_item_name("lru_cache", topic)` to make the item
+  name. It has `%2E` for each `.` in a key. The shared state and the cache of a
+  consumer have the key itself. A `%` changes to `%25` only before `2E` or
+  `25`, so all other names are as before. A consumer of an earlier version
+  shows `%2E`.
 - **Item paths**: `_ec_parse_item_path()` splits on `.` and enforces the
   two-level depth limit. `_ec_modify_item()` walks or makes nested
   dictionaries, and applies an update or remove closure.
@@ -244,6 +250,9 @@ Key design points:
   synonyms (both upsert). Accepted mutations are echoed verbatim on
   `topic_out` *and* fanned out per-lease. Local `update()`/`remove()`
   calls notify handlers and leases but do **not** echo on `topic_out`.
+- **A handler can refuse a value.** Consumers get a change before the handlers
+  are called. If a handler then calls `update()` or `remove()` for the same
+  item, that correction arrives last, so consumers and the Service agree.
 - **Payload generation**: `_update_consumers()` formats
   `({command} {item_name} {item_value})` with an f-string — a To Do notes
   it should use `generate()`. Complex `item_value`s (spaces, nested

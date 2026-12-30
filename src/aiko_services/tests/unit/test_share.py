@@ -229,3 +229,135 @@ def test_ec_consumer_share_request_filter_list(monkeypatch):
     assert lease_time == 60
     assert filter == ["lifecycle", "metrics.running"]
     consumer.terminate()
+
+def _consumer_values(monkeypatch, name, handlers, payloads):
+    """What a consumer has after a client sends "payloads" """
+
+    from aiko_services.main import share as share_module
+
+    fake_message = _FakeMessage()
+    monkeypatch.setattr(share_module.aiko, "message", fake_message)
+    actor = _make_actor(name)
+    producer = actor.ec_producer
+    producer.update("size", 4)
+    producer.handlers.clear()
+    producer.handlers = dict.fromkeys(handler(producer)
+        for handler in handlers)                     # in this order
+    producer.leases["consumer/in"] = _FakeLease("consumer/in")
+    fake_message.published.clear()
+    for payload in payloads:
+        producer._producer_handler(
+            share_module.aiko, producer.topic_in, payload)
+    return actor, [payload for topic, payload in fake_message.published
+                   if topic == "consumer/in"]
+
+def _refuse(producer):
+    """A handler that refuses each value other than 4"""
+
+    def handler(command, item_name, item_value):
+        if item_name == "size" and item_value != 4:
+            producer.update("size", 4)
+    return handler
+
+def test_a_correction_in_a_handler_is_the_last_value(monkeypatch):
+    """The handlers were called before the value of the client was published,
+    so each consumer kept the value that the Actor refused"""
+
+    actor, payloads = _consumer_values(monkeypatch, "t_share_correct",
+        [_refuse], ["(update size 99)", "(remove size)"])
+
+    assert payloads == ["(update size 99)", "(update size 4)",
+                        "(remove size)", "(update size 4)"]
+    assert actor.share["size"] == 4
+    assert actor.ec_producer._changes == {}
+
+def test_each_handler_has_the_correction_last(monkeypatch):
+    first, second = [], []
+
+    def record(values):
+        return lambda producer:  \
+            lambda command, name, value: values.append(value)
+
+    _consumer_values(monkeypatch, "t_share_handlers",
+        [record(first), _refuse, record(second)], ["(update size 99)"])
+
+    assert first == ["99", 4]
+    assert second == [4]                  # not the refused value, after it
+
+def test_a_handler_can_remove_an_item(monkeypatch):
+    def handler(producer):
+        return lambda command, name, value:  \
+            producer.remove(name) if command == "add" else None
+
+    actor, payloads = _consumer_values(monkeypatch, "t_share_remove",
+        [handler], ["(add unknown 1)"])
+
+    assert payloads == ["(add unknown 1)", "(remove unknown)"]
+    assert "unknown" not in actor.share
+
+def test_an_error_in_a_handler_does_not_stop_the_publication(monkeypatch):
+    import pytest
+
+    def handler(producer):
+        def raise_error(command, name, value):
+            raise ValueError("size")
+        return raise_error
+
+    with pytest.raises(ValueError):
+        _consumer_values(monkeypatch, "t_share_error",
+            [handler], ["(update size 5)"])
+    from aiko_services.main import share as share_module
+    assert ("consumer/in", "(update size 5)") in  \
+        share_module.aiko.message.published
+
+# Keys that have a dot ----------------------------------------------------- #
+
+def test_the_name_of_an_item():
+    from aiko_services.main.share import _ec_parse_item_path
+
+    for keys, name in (
+        (("lifecycle",), "lifecycle"), (("metrics", "cpu"), "metrics.cpu"),
+        (("a", "h.lan/1/0/log"), "a.h%2Elan/1/0/log"),
+        (("a.b", "c.d"), "a%2Eb.c%2Ed"), (("a", "50%"), "a.50%"),
+        (("a", "%2E"), "a.%252E"), (("a", "%25"), "a.%2525"),
+        (("a", "%252E."), "a.%25252E%2E"), (("a", 1), "a.1")):
+        assert aiko.ec_item_name(*keys) == name
+        assert _ec_parse_item_path(name) == [str(key) for key in keys]
+
+def test_a_key_with_a_dot_arrives_at_a_consumer(monkeypatch):
+    """The snapshot, each change, and the filter"""
+
+    from aiko_services.main import share as share_module
+
+    key = "aikotest/host.example.lan/1/0/log"
+    name = aiko.ec_item_name("lru_cache", key)
+    fake_message = _FakeMessage()
+    monkeypatch.setattr(share_module.aiko, "message", fake_message)
+    actor = _make_actor("t_share_dots")
+    producer = actor.ec_producer
+    cache = {}
+    consumer = aiko.ECConsumer(actor, 0, cache, f"{actor.topic_path}/control")
+
+    def caches():
+        for topic, payload in fake_message.published:
+            if topic == "consumer/in":
+                consumer._consumer_handler(None, topic, payload)
+        fake_message.published.clear()
+        return cache.get("lru_cache")
+
+    producer.update(name, "one")
+    assert actor.share["lru_cache"] == {key: "one"}
+    assert producer.get(name) == "one"
+    producer._synchronize("consumer/in", ["lru_cache"])
+    assert caches() == {key: "one"}
+    cache.clear()
+    producer._synchronize("consumer/in", [name])
+    assert caches() == {key: "one"}
+
+    producer.leases["consumer/in"] = _FakeLease("consumer/in")
+    producer.update(name, "two")
+    assert caches() == {key: "two"}
+    producer.remove(name)
+    assert caches() == {}
+    assert actor.share["lru_cache"] == {}
+    consumer.terminate()

@@ -315,7 +315,7 @@ cat > /home/$USERNAME/${HOST}_supervisor.json <<EOF
    "command": ["aiko_chat", "run", "--llm"],
    "cwd":     "/home/$USERNAME/chat/_chat_server_"},
 
-  "false aiko_recorder"
+  "false aiko_recorder run"
 ]
 EOF
 $VENV/bin/python3 -c "import json,sys; d=json.load(open(sys.argv[1]));
@@ -343,7 +343,7 @@ Entry by entry:
 4. **The `--llm` variant, disabled** — the command as a **list**, which needs
    no quoting rules at all. Enable this *or* entry 3, never both. It needs
    `ollama` reachable.
-5. **`"false aiko_recorder"`** — the flag doing its original job: present in
+5. **`"false aiko_recorder run"`** — the flag doing its original job: present in
    the definition, not running.
 
 JSON has no comments, which is why the notes are here. Two traps:

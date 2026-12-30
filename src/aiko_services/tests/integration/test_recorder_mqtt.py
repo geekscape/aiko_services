@@ -7,6 +7,7 @@
 # pytest src/aiko_services/tests/integration/test_recorder_mqtt.py
 
 import json
+import os
 import signal
 import time
 
@@ -43,9 +44,13 @@ event.add_timer_handler(show, 0.2)
 aiko.process.run()
 """
 
+# Percent of the real disk that must be free, for a Recorder that stores.
+# The default of the Recorder is 10, and a development host can have less
+STORAGE_FREE = os.environ.get("AIKO_TEST_STORAGE_FREE", "3")
+
 # Runs the Recorder as its command does, with its store in "store"
-STORE = ("-c", "from aiko_services.main.recorder import main; main()",
-         "--store", "file:store", "--storage_free", "0")
+STORE = ("-c", "from aiko_services.main.recorder import main; main()", "run",
+         "--store", "file:store", "--storage_free", STORAGE_FREE)
 
 # Writes a store with many records: SOURCE COUNT TEXT
 FILL = """
@@ -142,6 +147,29 @@ def start_recorder(server, *arguments):
     assert wait_for(answers, 10), server.output(recorder)
     return recorder, topic
 
+def test_the_free_space_of_the_real_disk(server):
+    """More than the disk has, then less, then more: a client changes the
+    limit while the Recorder operates"""
+
+    recorder = server.start(*STORE[:-1], "99")
+    states = server.collect(f"{server.namespace}/test/1/1/state")
+    source = f"{server.namespace}/{get_hostname()}/{recorder.pid}"
+
+    def state(expected):
+        def is_expected():
+            server.publish(f"{source}/1/control", "(share "
+                f"{server.namespace}/test/1/1/state 0 (storage.state))")
+            return wait_for(lambda: [payload for payload in states.payloads()
+                if "storage.state" in payload][-1:] ==
+                    [f"(add storage.state {expected})"], 0.3)
+        return wait_for(is_expected, 10)
+
+    assert state("stopped"), server.output(recorder)
+    for limit, expected in ((STORAGE_FREE, "storing"), ("99", "stopped")):
+        server.publish(
+            f"{source}/1/control", f"(update storage_free {limit})")
+        assert state(expected), server.output(recorder)
+
 def test_a_receiver_that_stops_for_1_s_gets_4096_records(server):
     """Mosquitto drops messages for a slow receiver after about 1,000 of
     them.  4,096 records are 64 messages"""
@@ -165,14 +193,22 @@ def test_a_receiver_that_stops_for_1_s_gets_4096_records(server):
              if line.startswith("REPLY")]
     assert line.split()[:4] == ["REPLY", "True", "4096", "4096"]
 
+@pytest.mark.parametrize("kind", ["service", "registrar"])
 @pytest.mark.parametrize("end", ["stop", "kill"])
-def test_the_end_of_a_process_is_marked(server, end):
-    """From the server itself: it sends "(absent)" for the process"""
+def test_the_end_of_a_process_is_marked(server, end, kind):
+    """From the server itself: it sends "(absent)" for the process, and
+    "(primary absent)" for the primary Registrar"""
 
-    service = server.start("-c", RECORDER, f"{server.namespace}/x/1/0/log")
+    if kind == "service":
+        service = server.start("-c", RECORDER, f"{server.namespace}/x/1/0/log")
+        assert wait_for(lambda: "CONNECTED" in server.output(service), 10)
+    else:
+        boot = server.collect(f"{server.namespace}/service/registrar")
+        service = server.start(*REGISTRAR)
+        assert wait_for(lambda: any("found" in payload
+            for payload in boot.payloads()), 10), server.output(service)
     recorder, topic = start_recorder(server)
     source = f"{server.namespace}/{get_hostname()}/{service.pid}/0/log"
-    assert wait_for(lambda: "CONNECTED" in server.output(service), 10)
     server.publish(source, "text")
 
     getattr(server, end)(service)

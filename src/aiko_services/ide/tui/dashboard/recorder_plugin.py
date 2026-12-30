@@ -162,7 +162,7 @@ class RecorderPage:
             "LRU cache of topics, so the topic that has gone longest",
             "without a record is the one it lets go of.  Both sizes are",
             "shared variables, and small ones show the edge cases sooner:",
-            "  aiko_recorder -l 2 -r 2",
+            "  aiko_recorder run -l 2 -r 2",
             "",
             "This page: Enter the records of the selected topic",
             "  L log level  H this help",

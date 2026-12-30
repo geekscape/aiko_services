@@ -13,6 +13,7 @@ from collections import namedtuple
 
 import pytest
 
+from aiko_services.main import MESSAGE_IGNORED
 from aiko_services.main import process as process_module
 from aiko_services.main.process import ProcessData, ProcessImplementation
 
@@ -266,3 +267,36 @@ def test_a_filter_for_other_topics(process, topic_filter):
     deliver(process, TOPIC)
 
     assert (handler.payloads, other.payloads) == ([], ["text"])
+
+# Counts of messages ------------------------------------------------------- #
+
+@pytest.mark.parametrize("results, payload, handled", [
+    ([None], b"text", True), ([True], b"text", True),
+    ([], b"text", False), ([MESSAGE_IGNORED], b"text", False),
+    ([MESSAGE_IGNORED, None], b"text", True),
+    ([MESSAGE_IGNORED, MESSAGE_IGNORED], b"text", False),
+    ([None], b"\xff", False)])                       # it is not UTF-8 text
+def test_each_message_is_handled_or_ignored(
+    process, message, results, payload, handled):
+
+    handlers = [Handler(result) for result in results]
+    for handler in handlers:
+        process.add_message_handler(handler.handle, TOPIC)
+
+    deliver(process, TOPIC, payload)
+
+    assert process.message_counts == {
+        "received": 1, "handled": int(handled), "ignored": int(not handled)}
+    if payload == b"text" and True not in results:   # "ignored" stops none
+        assert all(handler.payloads == ["text"] for handler in handlers)
+
+def test_a_message_whose_handler_fails_is_ignored(process, message, capsys):
+    def handler(_aiko, topic, payload_in):
+        raise ValueError(topic)
+    message.publish = lambda topic, payload: None
+    process.add_message_handler(handler, TOPIC)
+
+    deliver(process, TOPIC)
+
+    assert process.message_counts == {
+        "received": 1, "handled": 0, "ignored": 1}
