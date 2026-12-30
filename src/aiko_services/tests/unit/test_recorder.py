@@ -20,10 +20,12 @@
 # - The whole ring buffer in the shared state, once that is settled
 
 from collections import deque
+from types import SimpleNamespace
 
 import pytest
 
 import aiko_services as aiko
+from aiko_services.main.process import ProcessImplementation
 from aiko_services.main.recorder import (
     LRU_CACHE_SIZE, RING_BUFFER_SIZE, RecorderImpl, SERVICE_TYPE,
 )
@@ -364,3 +366,30 @@ def test_a_cache_size_below_one_is_refused():
         LRUCache(2).resize(0)
 
 # --------------------------------------------------------------------------- #
+
+# Overlapping filters ----------------------------------------------------- #
+
+def test_overlapping_filters_store_a_record_one_time(recorder, monkeypatch):
+    """One message that agrees with three filters is one record, also after
+    one of the filters is removed.  An MQTT server can send a copy for each
+    subscription: this test is for one copy"""
+
+    process = ProcessImplementation()
+    monkeypatch.setattr(aiko.process, "add_message_handler",
+        process.add_message_handler)
+    monkeypatch.setattr(aiko.process, "remove_message_handler",
+        process.remove_message_handler)
+    actor = recorder()
+    actor.record_start("aiko/+/+/+/log")
+    actor.record_start("aiko/host/+/+/log")
+
+    def send(text):
+        message = SimpleNamespace(topic=TOPIC, payload=text.encode())
+        process.on_message_queue_handler(message, "message")
+
+    send("first")
+    actor.record_stop("aiko/host/+/+/log")
+    send("second")
+
+    assert actor.get_records(TOPIC) == ["first", "second"]
+    assert actor.share["metrics"]["records"] == 2

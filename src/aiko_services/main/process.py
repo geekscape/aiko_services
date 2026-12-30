@@ -228,9 +228,9 @@ class ProcessImplementation(ProcessData):
             if len(self._message_handlers[topic]) == 0:
                 del self._message_handlers[topic]
                 if topic in self._message_handlers_binary_topics:
-                    del self._message_handlers_wildcard_topics[topic]
+                    del self._message_handlers_binary_topics[topic]
                 if topic in self._message_handlers_wildcard_topics:
-                    del self._message_handlers_wildcard_topics[topic]
+                    self._message_handlers_wildcard_topics.remove(topic)
                 if self.message:
                     self.message.unsubscribe(topic)
 
@@ -294,25 +294,35 @@ class ProcessImplementation(ProcessData):
     def on_message_queue_handler(self, message, _):
         topic = message.topic
         payload_in = message.payload
+
+    # A handler that has several matching topics is called one time
+        message_handler_list = []
+        topics_matched = self.topic_matcher(topic, self._message_handlers)
+        for topic_match in topics_matched:
+            message_handler_list.extend([message_handler
+                for message_handler in self._message_handlers[topic_match]
+                if message_handler not in message_handler_list])
+
+    # A message can arrive after its last handler was removed.  Don't decode
+    # the payload, because it may be binary
+        if not message_handler_list:
+            if _LOGGER_MESSAGE.isEnabledFor(DEBUG):
+                _LOGGER_MESSAGE.debug(f"No handler: {topic}: {payload_in}")
+            return
+
         if topic not in self._message_handlers_binary_topics:
             payload_in = payload_in.decode("utf-8")
         if _LOGGER_MESSAGE.isEnabledFor(DEBUG):  # Don't expand debug message
             _LOGGER_MESSAGE.debug(f"Message: {topic}: {payload_in}")
 
-        message_handler_list = []
-        topics_matched = self.topic_matcher(topic, self._message_handlers)
-        for topic_match in topics_matched:
-            message_handler_list.extend(self._message_handlers[topic_match])
-
-        if len(message_handler_list) > 0:
-            for message_handler in message_handler_list:
-                try:
-                    if message_handler(aiko, topic, payload_in):
-                        return
-                except Exception as exception:  # REVIEW
-                    payload_out = traceback.format_exc()
-                    print(payload_out)
-                    aiko.message.publish(aiko.topic_log, payload_out)
+        for message_handler in message_handler_list:
+            try:
+                if message_handler(aiko, topic, payload_in):
+                    return
+            except Exception as exception:  # REVIEW
+                payload_out = traceback.format_exc()
+                print(payload_out)
+                aiko.message.publish(aiko.topic_log, payload_out)
 
     def on_mqtt_state_change(self, mqtt_state):
         try:
