@@ -5,8 +5,8 @@ the project lead reviewed it. Section 10.6, "What E0 corrected", has the
 differences between this plan and the specification of E0. Section 10.7, "The
 project lead's review of E0", has the decisions of that review. The form on
 disk is in [record form](record_form.md), and the playbooks start at the
-[common steps](playbook_common.md). Epics E1 and E2 are done. No
-other Epic starts without approval.
+[common steps](playbook_common.md). Epics E1 and E2 are done. Epic E3 is done,
+but for its tests on a Raspberry Pi. No other Epic starts without approval.
 
 **Summary.** In this MVP, the Recorder keeps two kinds of record on disk:
 log records, and the history of Services that are gone. Later it can keep
@@ -1340,7 +1340,9 @@ changes nothing (section 4.16, "Command line"). `storage.damaged` and
 The checksum costs 0.2 µs for each record. To examine 8 MB at start takes 67
 ms. One flush took about 10 ms in this test, and 39 ms in an earlier one. The
 prototype did not include rules 6 to 8, a real power failure or an SD card.
-T3.11 does those on a Raspberry Pi.
+T3.11 tested the real Recorder, with all the rules, on the Mac: 200 stops with
+`SIGKILL`, and no confirmed record lost ([record form](record_form.md), section
+7). A real power failure and an SD card wait for a Raspberry Pi.
 
 *If a flush is slow on an SD card.* A flush stops the event loop while it
 operates. If T3.12 measures more than 50 ms for the usual flush, a writer

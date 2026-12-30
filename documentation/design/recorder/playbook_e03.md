@@ -1,6 +1,8 @@
 # Playbook E3: the Recorder persists and restores log records
 
-**Status:** Waits for the project lead's approval. **Model:** Opus 5.6.
+**Status:** Approved 2026-12-30. T3.1 to T3.10 are done and merged. T3.11 and
+T3.12 are done on the development Mac. Their parts on a Raspberry Pi wait for
+the host from the project lead (section 6). **Model:** Opus 5.6.
 **Review:** Opus 5.6, in a new session. **Needs:** E1, E2. Read
 [the common steps](playbook_common.md) first.
 
@@ -92,3 +94,32 @@ abrupt stop, and shows no `FAULT`.
   to `main/response.py` (section 9, item 26, of the plan)
 - Metrics other than `metrics.pending` and `metrics.not_stored` (E8)
 - A log topic for each Service (E11)
+
+## 6. The Raspberry Pi parts of T3.11 and T3.12
+
+The project lead names the host, and agrees to 20 removals of its power. The
+host needs `mosquitto`, this source code and its Python environment. The store
+is a new directory on the SD card. The MQTT server is a private one, so no
+other Service of the host is in the test.
+
+1. Measure, on the host:
+
+```bash
+PYTHONPATH=src python src/aiko_services/tests/performance/recorder_performance.py --directory "$HOME"
+```
+
+2. Remove the power 20 times. Start this on a different computer, which keeps
+   the list of confirmed records. It says when to remove the power:
+
+```bash
+PYTHONPATH=src python src/aiko_services/tests/chaos/recorder_power_removal.py control --host USER@HOST --python PYTHON --source SOURCE --store STORE
+```
+
+3. Run `aiko_recorder doctor --store file:STORE` on the host. `WARNING` lines
+   for the abrupt stops are correct.
+
+The Epic is done when these two results are correct:
+
+- The last line of step 2 is `PASS`.
+- The median time of each flush in step 1 is 50 ms or less. If it is longer,
+  stop and report.

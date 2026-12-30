@@ -88,7 +88,7 @@ on the bus are in [recorder.md](../../concepts/recorder.md).
 |---|---|
 | `(mark NUMBER AT ended SOURCE CHECKSUM)` | The process of `SOURCE` ended. Records that follow are from a different process |
 | `(mark NUMBER AT stop CHECKSUM)` | The Recorder stopped normally |
-| `(mark NUMBER AT abrupt PREVIOUS CHECKSUM)` | At this start, `stop` was not the last line. The last records before it can be lost. `PREVIOUS` is the largest number before this start, or `none` |
+| `(mark NUMBER AT abrupt PREVIOUS CHECKSUM)` | At this start, `stop` was not the last line. The last records before it can be lost. `PREVIOUS` is the largest number that a line has before this start, or `none` |
 | `(mark NUMBER AT redact TARGET (PLACE ...) CHECKSUM)` | `TARGET` is redacted. Each `PLACE` is `(FILE OFFSET SIZE)` |
 
 In a `PLACE`, `FILE` is a file number or `changes`. `SIZE` is in bytes, and
@@ -240,7 +240,10 @@ At each start, File does these steps in this order, for each kind:
 8. If not, the stop was abrupt. The next number is the largest one plus
    200,001. If the last file has a damaged line, start the next file. Write
    `(start NUMBER AT PREVIOUS)` to the summary and flush it. Then write the `abrupt`
-   mark with that number, and flush it.
+   mark with that number, and flush it. If the process ends between the two, the
+   number has a `start` line and no mark. The next start does not use that number
+   again, and does not give it as `PREVIOUS`. It was not a record, so it is not
+   absent.
 
 *Three conditions from the tests of E2:*
 
@@ -440,7 +443,8 @@ Mac. The parser was that of commit `b4fe2f3`.
 | 36,000 simulated starts after normal stops, kills, cuts and lost files | No number was used again. With the largest number plus one, it occurred in each of 3,000 rounds |
 | 5,000 redacts of a record that is in two files, with a part of a line in the first | No text left. With one line only: text left in 3,213 rounds |
 
-Not tested: a real power failure and an SD card. T3.11 and T3.12 do that.
+Not tested: a real power failure and an SD card. T3.11 and T3.12 do that on a
+Raspberry Pi.
 
 The Implementation of E2, on the development Mac, 2026-12-30. Two closed files
 of 8 MB and an active one, with 170,050 records of 100 sources:
@@ -453,3 +457,27 @@ of 8 MB and an active one, with 170,050 records of 100 sources:
 | The newest 256 records of a usual source, and of a rare one | 1.1 ms, 9.8 ms |
 | The newest 4,096 records of all sources | 19 ms |
 | All records | 539 ms |
+
+The Recorder of E3, on the development Mac, 2026-12-30. The test
+`test_recorder_abrupt_stop.py` stopped it 200 times with `SIGKILL`, while 2,000
+records arrived each second. It confirmed about 78,000 records. None was lost,
+wrong or stored two times. The first run found the case of a start that ends
+before its mark (section 3).
+
+`tests/performance/recorder_performance.py` made these measurements. The store
+had 435,009 records in 8 closed files, from 128 active sources and 20,000 old
+ones:
+
+| Measurement | Result |
+|---|---|
+| Disk use | 154 bytes for each record, and 8.5% more for the indexes |
+| Size of the summary | 1.9 MB |
+| Flush of 1, 100 and 1,000 records (median) | 5.2 ms, 5.6 ms, 6.5 ms |
+| Open the store | 186 ms, 10 MB of memory |
+| Restore 128 ring buffers of 256 records | 133 ms, 31 MB of memory with the store |
+| Read a source with 8 records, one in each file | 66 ms |
+| Real Recorder, 1,000 records each second | 15% of one CPU, 68 MB of memory, longest flush 12 ms |
+| Real Recorder, 20,000 records each second for 5 s | None lost, 65% of one CPU, 98 MB of memory, longest flush 74 ms |
+
+A flush that also closes a file is the longest one. At 10 records each second,
+that occurs about one time in 90 minutes.
