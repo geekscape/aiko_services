@@ -33,15 +33,13 @@
 #   mosquitto_pub -t <topic_path>/in -m "(record_start aiko/+/+/+/out)"
 #   mosquitto_pub -t <topic_path>/in -m "(record_stop aiko/+/+/+/out)"
 #
-# Deny by default (P12, ADR-023): record, record_stop, set_log_level and
-# stop, and nothing else.
+# Deny by default (P12, ADR-023): the functions of the Interface, and
+# "set_log_level".  "stop" is refused: "exit" ends the process.
 #
 # To Do
 # ~~~~~
 # - Replay, which s_02_InterfaceComposition says lands here
-# - A recording identity of its own, instead of the filter.  s_02 asks for
-#   "stop(recording_id)", which cannot be written: "stop" is the
-#   framework's control verb and takes no argument
+# - A recording identity of its own, instead of the filter
 # - Publish the whole ring buffer, not only the newest record.  Measured:
 #   a depth of 128 is about 8 KB for each record published, for each
 #   attached consumer, so this waits on a decision about coalescing
@@ -59,7 +57,7 @@ __all__ = [
     "RecorderImpl", "SERVICE_TYPE",
 ]
 
-_VERSION = 0
+_VERSION = 1
 
 SERVICE_TYPE = "recorder"
 PROTOCOL = f"{SERVICE_PROTOCOL_AIKO}/{SERVICE_TYPE}:{_VERSION}"
@@ -86,11 +84,13 @@ class Recorder(Actor):
     Ring-buffers the log topics that match each filter, and republishes
     them as shared state for the Dashboard (concepts/recorder.md).
 
-    An Actor since 2026-10-23, as s_02_InterfaceComposition says it should
-    be: the spike refined Service, which is why a filter could only be set
-    at construction.  record_start() adds one while it runs
+    A client adds a filter while it runs, with record_start()
     """
     Interface.default("Recorder", "aiko_services.main.recorder.RecorderImpl")
+
+    @abstractmethod
+    def exit(self):
+        """End the process, after a normal stop.  Projection: command"""
 
     @abstractmethod
     def record_start(self, topic_path_filter):
@@ -100,12 +100,7 @@ class Recorder(Actor):
 
     @abstractmethod
     def record_stop(self, topic_path_filter):
-        """Stop recording this filter, and forget what it recorded.
-
-        Named record_stop, and not stop(recording_id) as
-        s_02_InterfaceComposition says, because "stop" is the framework's
-        control verb and takes no argument.  ADR-025 decision 1 resolved
-        the same clash for the Display Actor's "exit".  Projection:
+        """Stop recording this filter.  Its records stay.  Projection:
         command"""
 
     @abstractmethod
@@ -115,7 +110,9 @@ class Recorder(Actor):
         subscription to a filter, never by a client.  Projection:
         command"""
 
-FUNCTIONS = interface_functions(Recorder) - {"recorder_handler"}
+# "exit" has the one name for the end of the process, so "stop" is not here
+FUNCTIONS = interface_functions(
+    Recorder, extra=("set_log_level", )) - {"recorder_handler"}
 
 class RecorderImpl(Recorder):
     def __init__(self, context, topic_path_filter,
@@ -187,6 +184,9 @@ class RecorderImpl(Recorder):
         self._publish_metrics()
         self.logger.info(f"{item_name}: {size}")
 
+    def exit(self):
+        aiko.process.terminate()
+
     def record_start(self, topic_path_filter):
         """Record the topics that match this filter as well"""
 
@@ -202,7 +202,7 @@ class RecorderImpl(Recorder):
         self.logger.info(f"Record: {topic_path_filter}")
 
     def record_stop(self, topic_path_filter):
-        """Stop recording this filter, and forget what it recorded"""
+        """Stop recording this filter.  Its records stay"""
 
         if topic_path_filter not in self._filters:
             self.logger.warning(f"Not recording: {topic_path_filter}")

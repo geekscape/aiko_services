@@ -276,14 +276,51 @@ def test_the_recorder_is_an_actor():
     assert issubclass(Recorder, aiko.Actor)
     assert aiko.FunctionGate in Recorder.__mro__
 
-def test_only_the_recorders_own_functions_are_allowed():
-    """P12: and "recorder_handler" is a subscription callback, which no
-    client calls, so it is not on the list"""
+def test_the_protocol_is_version_1():
+    """A client discovers the complete text, so "recorder:0" has a different
+    one.  The Dashboard selects its page with the name only"""
+
+    from aiko_services.ide.tui.dashboard.recorder_plugin import plugins
+    from aiko_services.main.recorder import PROTOCOL
+
+    assert PROTOCOL == f"{aiko.SERVICE_PROTOCOL_AIKO}/recorder:1"
+    assert "recorder" in plugins
+
+def test_the_allow_list():
+    """P12: "exit" has the one name for the end of the process, so "stop" is
+    refused.  "recorder_handler" is a subscription callback, which no client
+    calls"""
 
     from aiko_services.main.recorder import FUNCTIONS
 
-    assert FUNCTIONS == frozenset(
-        {"record_start", "record_stop", "set_log_level", "stop"})
+    assert {"exit", "record_start", "record_stop", "set_log_level"}  \
+        <= FUNCTIONS
+    assert FUNCTIONS.isdisjoint({"stop", "recorder_handler", "run"})
+    assert all(callable(getattr(RecorderImpl, name)) for name in FUNCTIONS)
+
+def test_exit_is_a_normal_stop(recorder, monkeypatch):
+    stops = []
+    monkeypatch.setattr(aiko.process, "terminate",
+        lambda exit_status=0: stops.append(exit_status))
+    actor = recorder()
+    posted = []
+    actor._post_message = lambda topic, name, args: posted.append((name, args))
+
+    actor._topic_in_handler(None, "t/in", "(stop)")
+    actor._topic_in_handler(None, "t/in", "(exit)")
+    assert posted == [("exit", [])]
+
+    actor.exit()
+    assert stops == [0]
+
+def test_record_stop_keeps_the_stored_records(recorder):
+    actor = recorder()
+    deliver(actor, TOPIC, "text")
+
+    actor.record_stop(TOPIC)
+
+    assert actor.get_records(TOPIC) == ["text"]
+    assert actor.share["lru_cache"][TOPIC] == "text"
 
 def test_the_gate_denies_what_is_not_a_function(recorder):
     actor = recorder()
