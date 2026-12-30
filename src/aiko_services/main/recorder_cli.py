@@ -181,7 +181,7 @@ class Output:
             values["text"] = record.text
             values["flag"] = record.flag
         return json.dumps({name: value for name, value in values.items()
-                           if value is not None}, ensure_ascii=False)
+                           if value is not None})
 
     def sources(self, rows):
         """(KIND, SOURCE, COUNT, FIRST, LAST) for each source"""
@@ -189,8 +189,7 @@ class Output:
         if self.is_json:
             for row in rows:
                 click.echo(json.dumps(dict(zip(
-                    ("kind", "source", "count", "first", "last"), row)),
-                    ensure_ascii=False))
+                    ("kind", "source", "count", "first", "last"), row))))
             return
         lines = [("KIND", "COUNT", "FIRST", "LAST", "SOURCE")]
         lines += [(kind, str(count), display_time(first, self.utc),
@@ -455,6 +454,7 @@ class StoreReader:
         self.names = source_names(store, kind, sources)
         self.record_filter = record_filter
         self.position = BEGINNING
+        self.absent = None           # the last absent records that were given
 
     def newest(self, count):
         """The newest "count" records, with no filter"""
@@ -463,6 +463,9 @@ class StoreReader:
         records = [] if self.names == set() else  \
             self.store.read(self.kind, self.names, count)
         self._advance(records)
+        for record in records:
+            if record.flag == FLAG_ABSENT:
+                self.absent = (record.number, record.payload)
         return [store_record(self.kind, record) for record in records]
 
     def all(self):
@@ -491,6 +494,11 @@ class StoreReader:
             records = self.store.read(
                 self.kind, names, READ_SIZE, self.position)
             for record in records:
+                if record.flag == FLAG_ABSENT:     # it has no position, so
+                    absent = (record.number, record.payload)
+                    if absent == self.absent:      # each read gives it again
+                        continue
+                    self.absent = absent
                 shown = store_record(self.kind, record)
                 if self.record_filter(shown):
                     yield shown
@@ -561,7 +569,7 @@ def main():
 
 def run_command(lru_cache_size, ring_buffer_size, store_url, no_store,
     reply_limit, write_period, storage_free, topic_path_filter):
-    """Run the Recorder (default sub-command)
+    """Run the Recorder
 
     \b
     • TOPIC_PATH_FILTER: MQTT topic filter, default NAMESPACE/+/+/+/log
@@ -965,8 +973,7 @@ def doctor_command(quick, is_json, utc, store_url, timeout):
     if is_json:
         names = ("area", "result", "text", "advice")
         click.echo(json.dumps({"result": RESULTS[doctor.status()],
-            "checks": [dict(zip(names, check)) for check in doctor.checks]},
-            ensure_ascii=False))
+            "checks": [dict(zip(names, check)) for check in doctor.checks]}))
     else:
         for area, result, text, advice in doctor.checks:
             click.echo(f"{result:<8} {area:<9} {text}")

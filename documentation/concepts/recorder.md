@@ -289,7 +289,8 @@ The allow list (P12) has `set_log_level` and each function except `stop`.
 - `add` has 1 to 64 records in one request. `update` and `redact` have 1 to
   4,096.
 - If `COUNT` and `DURATION` are both given, the smaller result applies.
-  `reply_limit` applies after them.
+  `reply_limit` applies after them. It is the largest number of items in one
+  reply, and it includes the marks. The oldest items are omitted.
 
 ### Replies
 
@@ -404,6 +405,12 @@ line", of the plan has each option.
 - `add`, `update` and `redact` are not in the source yet. The kind `history` has
   no records until then
 - No size limit and no expiry. Storage stops at `storage_free`
+- After a write error, `list` can count a record two times, because two files
+  have it. `read` gives it one time
+- Records that arrive while the state is `stopped` leave no mark in the store.
+  Only `metrics.not_stored` shows them
+- The number of filters has no maximum. With 600 filters, one `record_start`
+  takes about 60 ms
 - Replay, which `s_02_InterfaceComposition` says lands here
 - A recording identity of its own, instead of the filter
 - The shared state carries the newest record of each topic, and not the

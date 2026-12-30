@@ -273,7 +273,8 @@ class RecorderImpl(Recorder):
         if item_name in PARAMETERS:
             self._set_parameter(item_name, item_value)
         elif item_name in CONTAINERS or  \
-            (item_name in STATES or item_name.startswith("lru_cache.")) and  \
+            (item_name in STATES or
+                item_name.partition(".")[0] in CONTAINERS) and  \
             item_value != self._state_of(item_name):
             self._correct(item_name)
 
@@ -537,12 +538,24 @@ class RecorderImpl(Recorder):
         self._restore_timer()
         if self._storage_state not in ("storing", "fault") or not self._store:
             return
-        for source in self._store.list("log"):
-            if source.startswith(topic_path_process) and  \
+        sources = [source for source in self._store.list("log")
+            if source.startswith(topic_path_process) and
                 any(topic_filter_match(topic_filter, source)
-                    for topic_filter in self._filters) and  \
-                self._store.read("log", [source], 1)[-1].flag != FLAG_ENDED:
-                self._store.add("log", source, None)
+                    for topic_filter in self._filters)]
+        if len(sources) > 1:       # each read examines the records that wait
+            self._store.flush()
+        for source in [source for source in sources
+            if not self._is_ended(source)]:
+            self._store.add("log", source, None)
+
+    def _is_ended(self, source):
+        """The newest line of the source is its end mark.  The marks of the
+        store, for example of an abrupt stop, can be after it"""
+
+        flags = [record.flag
+                 for record in self._store.read("log", [source], 1)
+                 if record.source == source]
+        return flags[-1:] == [FLAG_ENDED]
 
     def _write_timer(self):
         if not self._store or not self._restored:
@@ -607,7 +620,8 @@ class RecorderImpl(Recorder):
                 start = _time_before(seconds)
                 records = [record for record in records
                            if record.at is None or record.at >= start]
-            return [reply_item(kind, record) for record in records]
+            return [reply_item(kind, record)
+                    for record in records[-self.reply_limit:]]
         self._reply("read", topic_response, kind, items)
 
     def _reply(self, function, topic_response, kind, items):

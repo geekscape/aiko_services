@@ -1225,8 +1225,9 @@ class _Sequence:
         if len(data) > self._file_size:
             self._not_stored += 1
             return None
-        if len(self._pending) >= PENDING_LINES or  \
-            self._pending_size + len(data) > PENDING_SIZE:
+        if self._is_full(data) and not self._error:
+            self.flush()                       # they arrived in one period
+        if self._is_full(data):
             self._not_stored += 1
             if self._skipped < NUMBERS_SKIPPED:
                 self._skipped += 1             # a reader sees absent records
@@ -1236,6 +1237,10 @@ class _Sequence:
         if not self._exposed:
             self.flush()
         return number
+
+    def _is_full(self, data):
+        return len(self._pending) >= PENDING_LINES or  \
+            self._pending_size + len(data) > PENDING_SIZE
 
     def _append(self, data):
         self._pending.append((read_line(data[:-1]), data))
@@ -1548,6 +1553,9 @@ class _Sequence:
 
         if index.first is None or index.absent or index.damaged:
             return False
+        if is_newest and view.is_enough() and index is self._active:
+            view.is_part = True                # the records that wait
+            return True
         offsets = sorted(offset for source in view.sources
             for offset in index.offsets.get(source, ()))
         need = view.need() if is_newest else None

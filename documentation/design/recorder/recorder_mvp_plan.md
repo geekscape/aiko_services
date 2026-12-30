@@ -1913,8 +1913,14 @@ Dashboard they are keys on the Log page.
 
 ## 7. Open questions
 
-None. The project lead answered Q1 to Q20 on 2026-12-29, and Q21, about the
-removal of old records, on 2026-12-30 (D38). A new question goes here.
+The project lead answered Q1 to Q20 on 2026-12-29, and Q21, about the removal
+of old records, on 2026-12-30 (D38). The review of E3 on 2026-12-30 gave two
+new questions. Each one changes the contract:
+
+| # | Question | Recommendation |
+|---|---|---|
+| Q22 | When storage is `stopped`, records are not stored, and `read` does not show that they are absent. R2 says that a reader sees it. Is a mark necessary? | Yes. Use a number for each record that is not stored, as the Recorder does when too many records wait. `read` then shows `records absent` |
+| Q23 | Each client can add filters with `record_start`, with no maximum. Is a maximum necessary? | Yes, 64, as for the sources of one request. The Recorder refuses more, with a warning |
 
 ## 8. Risks
 

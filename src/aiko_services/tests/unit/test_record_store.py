@@ -452,6 +452,39 @@ def test_a_full_disk_does_not_make_many_files(make):
     assert payloads(store.read("log")) == [str(n) for n in range(100)]
     store.close()
 
+@pytest.mark.parametrize("count, text", [(1100, ""), (50, "x" * 1000)])
+def test_a_correct_disk_refuses_no_record(make, monkeypatch, count, text):
+    """More records than can wait arrive before the next flush()"""
+
+    monkeypatch.setattr(record_store_module, "PENDING_LINES", 500)
+    monkeypatch.setattr(record_store_module, "PENDING_SIZE", 20_000)
+    store = make(file_size=20_000)
+    for index in range(count):
+        assert store.add("log", A, f"{index} {text}") == index
+    report = store.check()["log"]
+    assert (report["not_stored"], report["absent"]) == (0, 0)
+    assert payloads(store.read("log")) ==  \
+        [f"{index} {text}" for index in range(count)]
+    store.close()
+
+def test_a_read_of_records_that_wait_reads_no_file(make, monkeypatch):
+    store = make()
+    for index in range(20):
+        store.add("log", A, str(index))
+    store.flush()
+    for index in range(20, 25):
+        store.add("log", A, str(index))
+    read = []
+    pieces_at = record_store_module._Sequence._pieces_at
+    monkeypatch.setattr(record_store_module._Sequence, "_pieces_at",
+        lambda self, name, offsets: read.extend(offsets) or
+            pieces_at(self, name, offsets))
+    assert payloads(store.read("log", [A], 5)) ==  \
+        ["20", "21", "22", "23", "24"]
+    assert read == []
+    assert payloads(store.read("log", [A], 6))[0] == "19"
+    store.close()
+
 def test_the_attempts_after_an_error_have_a_delay(make):
     host = Faulty()
     store = make(host)
