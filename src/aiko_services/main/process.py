@@ -213,24 +213,29 @@ class ProcessImplementation(ProcessData):
     def add_message_handler(self, message_handler, topic, binary=False):
         if not topic in self._message_handlers:
             self._message_handlers[topic] = []
-            if binary:
-                self._message_handlers_binary_topics[topic] = True
             if ("#" in topic) or ("+" in topic):
                 self._message_handlers_wildcard_topics.append(topic)
             if aiko.message:
                 aiko.message.subscribe(topic)
         self._message_handlers[topic].append(message_handler)
+        if binary:
+            self._message_handlers_binary_topics.setdefault(
+                topic, []).append(message_handler)
 
     def remove_message_handler(self, message_handler, topic):
         if topic in self._message_handlers:
             if message_handler in self._message_handlers[topic]:
                 self._message_handlers[topic].remove(message_handler)
+                binary_handlers =  \
+                    self._message_handlers_binary_topics.get(topic, [])
+                if message_handler in binary_handlers:
+                    binary_handlers.remove(message_handler)
             if len(self._message_handlers[topic]) == 0:
                 del self._message_handlers[topic]
                 if topic in self._message_handlers_binary_topics:
-                    del self._message_handlers_wildcard_topics[topic]
+                    del self._message_handlers_binary_topics[topic]
                 if topic in self._message_handlers_wildcard_topics:
-                    del self._message_handlers_wildcard_topics[topic]
+                    self._message_handlers_wildcard_topics.remove(topic)
                 if self.message:
                     self.message.unsubscribe(topic)
 
@@ -294,25 +299,41 @@ class ProcessImplementation(ProcessData):
     def on_message_queue_handler(self, message, _):
         topic = message.topic
         payload_in = message.payload
-        if topic not in self._message_handlers_binary_topics:
-            payload_in = payload_in.decode("utf-8")
+
         if _LOGGER_MESSAGE.isEnabledFor(DEBUG):  # Don't expand debug message
             _LOGGER_MESSAGE.debug(f"Message: {topic}: {payload_in}")
 
-        message_handler_list = []
+    # A handler that has several matching topics is called one time.  There
+    # may be none, when a message arrives after its handler was removed
+        message_handlers = {}                    # message_handler: binary
         topics_matched = self.topic_matcher(topic, self._message_handlers)
         for topic_match in topics_matched:
-            message_handler_list.extend(self._message_handlers[topic_match])
+            binary_handlers =  \
+                self._message_handlers_binary_topics.get(topic_match, [])
+            for message_handler in self._message_handlers[topic_match]:
+                message_handlers.setdefault(
+                    message_handler, message_handler in binary_handlers)
 
-        if len(message_handler_list) > 0:
-            for message_handler in message_handler_list:
-                try:
-                    if message_handler(aiko, topic, payload_in):
-                        return
-                except Exception as exception:  # REVIEW
-                    payload_out = traceback.format_exc()
-                    print(payload_out)
-                    aiko.message.publish(aiko.topic_log, payload_out)
+    # Any client can send any bytes.  An exception here ends the event loop
+        payload_text = None
+        if not all(message_handlers.values()):
+            try:
+                payload_text = payload_in.decode("utf-8")
+            except UnicodeDecodeError:
+                _LOGGER_PROCESS.warning(
+                    f"Message ignored, because it is not UTF-8 text: {topic}")
+
+        for message_handler, binary in message_handlers.items():
+            if payload_text is None and not binary:
+                continue
+            try:
+                payload = payload_in if binary else payload_text
+                if message_handler(aiko, topic, payload):
+                    return
+            except Exception as exception:  # REVIEW
+                payload_out = traceback.format_exc()
+                print(payload_out)
+                aiko.message.publish(aiko.topic_log, payload_out)
 
     def on_mqtt_state_change(self, mqtt_state):
         try:
@@ -423,8 +444,7 @@ class ProcessImplementation(ProcessData):
 
 # topic_matcher() matches a ...
 # - literal topic without wildcards
-# - topic ending with a "#" wildcard, e.g prefix/#
-# - topic containing "+" wildcards, e.g prefix/+/+/+/suffix
+# - topic with "+" and "#" wildcards, by the rules of MQTT
 
     def topic_matcher(self, topic, topics):
         if topic in topics:
@@ -433,15 +453,8 @@ class ProcessImplementation(ProcessData):
             topics_matched = []
 
         for wildcard_topic in self._message_handlers_wildcard_topics:
-            tokens = topic.split("/")
-            wildcard_tokens = wildcard_topic.split("/")
-
-            if wildcard_tokens[-1] == "#":
-                if tokens[:-1] == wildcard_tokens[:-1]:
-                    topics_matched.append(wildcard_topic)
-            elif tokens[0] == wildcard_tokens[0] and  \
-                 tokens[-1] == wildcard_tokens[-1]:
-                    topics_matched.append(wildcard_topic)
+            if topic_filter_match(wildcard_topic, topic):
+                topics_matched.append(wildcard_topic)
         return topics_matched
 
 def process_create():

@@ -604,16 +604,27 @@ class ServiceImpl(Service):
             aiko.process.add_service(self)  # Assigns service_id and topic_path
 
         self._registrar_handler_function = None
-        self.topic_control = f"{self.topic_path}/control"
-        self.topic_in = f"{self.topic_path}/in"
-        self.topic_log = f"{self.topic_path}/log"
-        self.topic_out = f"{self.topic_path}/out"
-        self.topic_state = f"{self.topic_path}/state"
+        self.topic_control = self._topic("control")
+        self.topic_in = self._topic("in")
+        self.topic_log = self._topic("log")
+        self.topic_out = self._topic("out")
+        self.topic_state = self._topic("state")
+
+    # A Service that is not registered has no topic path, so each of its
+    # topics is None.  The text "None/in" would be a topic that all of them
+    # have, and any MQTT client could send a function call to it
+
+    def _topic(self, name):
+        return f"{self.topic_path}/{name}" if self.topic_path else None
 
     def add_message_handler(self, message_handler, topic, binary=False):
+        if topic is None and self.topic_path is None:
+            return
         aiko.process.add_message_handler(message_handler, topic, binary)
 
     def remove_message_handler(self, message_handler, topic):
+        if topic is None and self.topic_path is None:
+            return
         aiko.process.remove_message_handler(message_handler, topic)
 
     def registrar_handler_call(self, action, registrar):

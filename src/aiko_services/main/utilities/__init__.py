@@ -37,6 +37,11 @@ from .system import (
     get_uptime
 )
 
+from .topic_filter import (
+    topic_filter_cover, topic_filter_is_valid, topic_filter_join,
+    topic_filter_match, topic_filter_overlap
+)
+
 from .utc_iso8601 import (
    datetime_epoch, datetime_now_utc_iso, epoch_to_utc_iso,
    display_log_record, display_time, local_iso_now, utc_iso_since_epoch,

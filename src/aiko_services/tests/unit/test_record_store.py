@@ -100,41 +100,41 @@ def test_records_are_in_order_of_arrival(make):
                for index in range(100)]
     assert numbers == list(range(100))
     expected = [f"text {index}" for index in range(100)]
-    assert payloads(store.list("log")) == expected    # before the flush
+    assert payloads(store.read("log")) == expected    # before the flush
     assert store.flush() is True
-    assert payloads(store.list("log")) == expected
-    records = store.list("log")
+    assert payloads(store.read("log")) == expected
+    records = store.read("log")
     assert [record.number for record in records] == numbers
     assert sorted(record.at for record in records) ==  \
         [record.at for record in records]
-    assert store.list("history") == []                # its own sequence
+    assert store.read("history") == []                # its own sequence
     store.close()
 
-def test_list_with_sources_count_and_position(make):
+def test_read_with_sources_count_and_position(make):
     store = make()
     for index in range(10):
         store.add("log", A if index % 2 else B, str(index))
     store.add("log", A, None)
     store.flush()
-    assert payloads(store.list("log", [A])) == ["1", "3", "5", "7", "9", None]
-    assert payloads(store.list("log", [A], 2)) == ["7", "9", None]
-    assert payloads(store.list("log", [B], 2)) == ["6", "8"]
-    assert payloads(store.list("log", [A, B], 3)) == ["7", "8", "9", None]
-    assert payloads(store.list("log", count=99))[:10] == list("0123456789")
-    assert store.list("log", ["aikotest/absent/1/0/log"]) == []
-    assert store.list("log", []) == []
-    assert store.list("log")[-1].flag == "ended"
-    positions = [record.position for record in store.list("log")]
+    assert payloads(store.read("log", [A])) == ["1", "3", "5", "7", "9", None]
+    assert payloads(store.read("log", [A], 2)) == ["7", "9", None]
+    assert payloads(store.read("log", [B], 2)) == ["6", "8"]
+    assert payloads(store.read("log", [A, B], 3)) == ["7", "8", "9", None]
+    assert payloads(store.read("log", count=99))[:10] == list("0123456789")
+    assert store.read("log", ["aikotest/absent/1/0/log"]) == []
+    assert store.read("log", []) == []
+    assert store.read("log")[-1].flag == "ended"
+    positions = [record.position for record in store.read("log")]
     assert len(set(positions)) == 11 and positions == sorted(positions)
     store.add("log", A, "waits")
-    assert store.list("log")[-1].position is None
+    assert store.read("log")[-1].position is None
     store.close()
 
 def test_a_history_record_has_a_key(make):
     store = make()
     store.add("history", "registrar", "(add a b)", key="aikotest/host/1/1@t")
     store.flush()
-    record, = store.list("history", ["registrar"])
+    record, = store.read("history", ["registrar"])
     assert (record.source, record.key, record.payload) ==  \
         ("registrar", "aikotest/host/1/1@t", "(add a b)")
     for arguments in (("history", "registrar", "x"), ("log", A, "x", "key"),
@@ -143,7 +143,7 @@ def test_a_history_record_has_a_key(make):
         with pytest.raises(ValueError):
             store.add(*arguments)
     with pytest.raises(ValueError):
-        store.list("other")
+        store.read("other")
     store.close()
 
 def test_update_and_redact_are_not_in_this_epic(make):
@@ -163,11 +163,11 @@ def test_a_payload_of_bytes(make):
     store.add("log", A, "text")
     store.flush()
     store.close()
-    record, text = make().list("log")
+    record, text = make().read("log")
     assert (record.payload, record.flag) == (payload, "binary")
     assert (text.payload, text.flag) == ("text", None)
 
-def test_list_after_a_position(make):
+def test_read_after_a_position(make):
     store = make()
     for index in range(10):
         store.add("log", A if index % 2 else B, str(index))
@@ -175,21 +175,21 @@ def test_list_after_a_position(make):
     position = None
     seen = []
     while True:                      # as StoreForward does, 3 at a time
-        records = store.list("log", count=3, 
+        records = store.read("log", count=3, 
             after=position or record_store_module.BEGINNING)
         if not records:
             break
         seen += payloads(records)
         position = records[-1].position
     assert seen == list("0123456789")
-    fourth = store.list("log")[4].position
-    assert payloads(store.list("log", [A], after=fourth)) == ["5", "7", "9"]
-    assert store.list("log", after=position) == []
+    fourth = store.read("log")[4].position
+    assert payloads(store.read("log", [A], after=fourth)) == ["5", "7", "9"]
+    assert store.read("log", after=position) == []
     store.add("log", A, "new")
     store.flush()
     store.close()
     store = make()                   # a position is correct after a start
-    assert payloads(store.list("log", after=position)) == ["new"]
+    assert payloads(store.read("log", after=position)) == ["new"]
     store.close()
 
 def test_a_position_is_never_used_again(make):
@@ -201,7 +201,7 @@ def test_a_position_is_never_used_again(make):
             if index % 7 == 0:
                 store.flush()
         store.flush()
-        for record in store.list("log"):
+        for record in store.read("log"):
             if record.position is not None:
                 assert seen.setdefault(record.position, record) == record
         store.close()
@@ -311,7 +311,7 @@ def test_a_file_closes_at_its_maximum(make):
     assert len(summary) == len(files()) - 1
     assert summary[0].startswith(b"(file 0 %d " % len(data_of(0)))
     store = make(file_size=2000)
-    assert len(store.list("log")) == 100
+    assert len(store.read("log")) == 100
     store.close()
 
 def test_the_clock_goes_back(make):
@@ -328,7 +328,7 @@ def test_the_clock_goes_back(make):
     store.close()
     store = make(Clock(), file_size=700)
     store.add("log", A, "20")
-    records = store.list("log")
+    records = store.read("log")
     assert payloads(records) == [str(index) for index in range(21)]
     times = [record.at for record in records]
     assert times == sorted(times, reverse=True)
@@ -351,7 +351,7 @@ def test_start_after_damage_uses_the_next_file(make, damage):
     assert data_of(0) == before                       # rule 2
     assert words(1) == ["abrupt", "record", "stop"]
     assert lines_of(1)[0].number == 9 + JUMP
-    assert payloads(make().list("log")) == [str(n) for n in range(11)]
+    assert payloads(make().read("log")) == [str(n) for n in range(11)]
 
 def test_an_abrupt_stop_with_no_damage_uses_the_same_file(make):
     store = make()
@@ -375,7 +375,7 @@ def test_a_kill_just_after_a_normal_start_is_an_abrupt_stop(make):
     store = make()
     store.add("log", A, "on the disk")
     store.add("log", A, "seen")
-    seen = store.list("log")[-1]
+    seen = store.read("log")[-1]
     assert (seen.payload, seen.position) == ("seen", None)
     kill(store)
     store = make()
@@ -397,8 +397,8 @@ def test_after_a_flush_error_the_file_changes(make, name, cut):
     host.fail, host.cut = {name}, cut
     assert store.flush() is False
     after = data_of(0)
-    assert payloads(store.list("log")) == list("012345678")
-    assert [r.position is None for r in store.list("log")] ==  \
+    assert payloads(store.read("log")) == list("012345678")
+    assert [r.position is None for r in store.read("log")] ==  \
         [False] * 5 + [True] * 4
     host.fail = set()
     assert store.flush() is True
@@ -406,10 +406,10 @@ def test_after_a_flush_error_the_file_changes(make, name, cut):
     if name == "write":
         assert len(after) == before + min(cut, len(after) - before)
     assert [line.number for line in lines_of(1)] == [5, 6, 7, 8]
-    assert payloads(store.list("log")) == list("012345678")
+    assert payloads(store.read("log")) == list("012345678")
     store.add("log", A, "9")
     store.close()
-    assert payloads(make().list("log")) == list("0123456789")
+    assert payloads(make().read("log")) == list("0123456789")
 
 def test_a_full_disk_does_not_make_many_files(make):
     host = Faulty()
@@ -423,7 +423,7 @@ def test_a_full_disk_does_not_make_many_files(make):
     assert len(files()) <= 2
     host.fail = set()
     assert store.flush() is True
-    assert payloads(store.list("log")) == [str(n) for n in range(100)]
+    assert payloads(store.read("log")) == [str(n) for n in range(100)]
     store.close()
 
 def test_the_attempts_after_an_error_have_a_delay(make):
@@ -501,7 +501,7 @@ def test_a_change_of_the_current_directory_is_a_fault(make, tmp_path):
     assert os.listdir(".") == []
     os.chdir(tmp_path)
     assert store.flush() is True
-    assert payloads(store.list("log")) == list("0123456789")
+    assert payloads(store.read("log")) == list("0123456789")
     store.close()
 
 def remove(name, kind="log", link=True):
@@ -532,7 +532,7 @@ def test_no_number_is_used_again(make, tmp_path):
                 store.add("log", A, f"{start} {index}")
                 if source.random() < 0.2:
                     store.flush()
-            for record in store.list("log"):
+            for record in store.read("log"):
                 if record.flag == "absent":
                     continue
                 key = (record.at, record.payload)
@@ -617,15 +617,15 @@ def test_a_read_continues_after_damage(make):
     store = make(file_size=SIZE)
     expected = [(begin + 2, 1), (begin + 4, 2), (first, count)]
     for sources in (None, [A], [B, A]):
-        records = store.list("log", sources)
+        records = store.read("log", sources)
         assert marks(records) == expected
         numbers = [record.number for record in records]
         assert numbers == sorted(numbers)
-    assert payloads(store.list("log")) ==  \
+    assert payloads(store.read("log")) ==  \
         [f"text {n}" for n in range(60) if n not in lost]
-    record, = [r for r in store.list("log") if r.number == first]
+    record, = [r for r in store.read("log") if r.number == first]
     assert record.at == lines_of(4)[0].at             # of the record after it
-    assert marks(store.list("log", count=3)) == []
+    assert marks(store.read("log", count=3)) == []
     report = store.check()["log"]
     assert (report["damaged"], report["absent"]) == (3, 3 + count)
     assert {name for name, _ in report["problems"]} >= {"1", "3"}
@@ -636,19 +636,19 @@ def test_the_first_and_the_oldest_records_are_absent(make):
     count = lines_of(1)[0].number
     remove(0)
     store = make(file_size=SIZE)
-    assert marks(store.list("log")) == [(0, count)]
-    assert marks(store.list("log", count=2)) == []
+    assert marks(store.read("log")) == [(0, count)]
+    assert marks(store.read("log", count=2)) == []
     store.close()
 
 def test_records_in_damaged_lines_after_a_position_are_absent(make):
     fill(make)
-    position = [record.position for record in make().list("log")][11]
+    position = [record.position for record in make().read("log")][11]
     number = 12
     name = position[0] if number in [
         line.number for line in lines_of(position[0])] else position[0] + 1
     damage(name, number)
     store = make(file_size=SIZE)
-    records = store.list("log", after=position)
+    records = store.read("log", after=position)
     assert marks(records) == [(12, 1)]
     assert payloads(records)[0] == "text 13"
     store.close()
@@ -659,7 +659,7 @@ def test_the_file_of_a_position_is_lost(make, link, sources):
     """The number in the position shows how many records are absent"""
 
     fill(make)
-    record = [r for r in make().list("log")
+    record = [r for r in make().read("log")
               if r.position[0] == 1][2]
     assert record.position[2] == record.number
     last = lines_of(1)[-1].number
@@ -667,7 +667,7 @@ def test_the_file_of_a_position_is_lost(make, link, sources):
     for read_only in (True, False):
         store = make(file_size=SIZE, read_only=read_only)
         for count in (5, None):
-            records = store.list("log", sources, count, record.position)
+            records = store.read("log", sources, count, record.position)
             assert marks(records) == [
                 (record.number + 1, last - record.number)]
             assert payloads(records)[0] == f"text {last + 1}"
@@ -678,7 +678,7 @@ def test_the_file_of_a_position_is_lost(make, link, sources):
 def test_a_removed_index_is_made_again(make, name, action):
     fill(make)
     before = {name: data_of(name) for name in ("1.index", "summary")}
-    records = make(file_size=SIZE).list("log")
+    records = make(file_size=SIZE).read("log")
     data = data_of(name)
     if action in ("file", "link"):
         remove(name, link=action == "link")
@@ -688,9 +688,9 @@ def test_a_removed_index_is_made_again(make, name, action):
         with open(f"log/{name}", "wb") as file:
             file.write(new)
     store = make(file_size=SIZE)
-    assert store.list("log", [B], 30) ==  \
+    assert store.read("log", [B], 30) ==  \
         [r for r in records if r.source == B]
-    assert store.list("log") == records
+    assert store.read("log") == records
     store.flush()
     assert os.path.islink(f"log/{name}")              # an entry of Storage
     if name != "changes":
@@ -702,7 +702,7 @@ def test_an_index_that_omits_a_record_is_not_used(make):
     """The index has a correct checksum and agrees with itself"""
 
     fill(make)
-    expected = make(file_size=SIZE).list("log", [B])
+    expected = make(file_size=SIZE).read("log", [B])
     contents = record_store_module._read_index(
         data_of("2.index").splitlines(keepends=True))
     contents.offsets[B].pop(1)
@@ -713,13 +713,13 @@ def test_an_index_that_omits_a_record_is_not_used(make):
     store = make(file_size=SIZE)
     assert ("2.index", "absent, or not correct") in  \
         store.check()["log"]["problems"]
-    assert store.list("log", [B]) == expected
+    assert store.read("log", [B]) == expected
     assert store.check()["log"]["problems"] == []     # it is made again
     store.close()
 
 def test_an_index_with_a_wrong_place_is_not_used(make):
     fill(make)
-    expected = make(file_size=SIZE).list("log", [B])
+    expected = make(file_size=SIZE).read("log", [B])
     contents = record_store_module._read_index(
         data_of("2.index").splitlines(keepends=True))
     for wrong in (contents.offsets[A][0], contents.offsets[B][1] + 1):
@@ -728,7 +728,7 @@ def test_an_index_with_a_wrong_place_is_not_used(make):
         changed.offsets[B][1] = wrong
         with open("log/2.index", "wb") as file:
             file.write(record_store_module._index_lines(changed))
-        assert make(file_size=SIZE).list("log", [B]) == expected
+        assert make(file_size=SIZE).read("log", [B]) == expected
 
 def simple_list(sources, count):
     """A complete read with no index: the rules of section 4 of the record
@@ -816,7 +816,7 @@ def test_the_index_gives_the_same_as_a_complete_read(make, tmp_path):
             count = source.choice([None, 1, 3, 20, 1000])
             expected = simple_list(sources, count)
             for used in (store, reader):
-                records = used.list("log", sources, count)
+                records = used.read("log", sources, count)
                 found = [(r.number, r.at, r.source, r.payload, r.flag,
                     r.position) for r in records]
                 if is_new or sources is None:
@@ -835,7 +835,7 @@ def test_an_abrupt_stop_has_a_mark(make):
     kill(store)
     store = make(file_size=SIZE)
     store.add("log", A, "after")
-    records = store.list("log", [B], None)
+    records = store.read("log", [B], None)
     assert records[-1].flag == "abrupt" and records[-1].source == "*"
     assert marks(records) == []                       # nothing is absent
     report = store.check()["log"]
@@ -862,7 +862,7 @@ def test_a_store_with_a_different_jump_is_read(make, monkeypatch, sources):
     remove(f"{files()[2]}.index")
     for read_only in (True, False):
         store = make(file_size=SIZE, read_only=read_only)
-        records = store.list("log", sources)
+        records = store.read("log", sources)
         assert payloads(records) == expected
         assert marks(records) == []
         report = store.check()["log"]
@@ -872,7 +872,7 @@ def test_a_store_with_a_different_jump_is_read(make, monkeypatch, sources):
     lost = lines_of(1)[2].number                      # an absent one is seen
     damage(1, lost)
     store = make(file_size=SIZE)
-    assert marks(store.list("log", sources)) == [(lost, 1)]
+    assert marks(store.read("log", sources)) == [(lost, 1)]
     store.close()
 
 def change(number, target=3, mark=None):
@@ -953,7 +953,7 @@ def test_the_only_file_becomes_empty(make):
     store.flush()
     assert lines_of(0, "history")[0].values == ["abrupt", -1]
     assert b" abrupt none " in data_of(0, "history")
-    assert marks(store.list("history")) == []
+    assert marks(store.read("history")) == []
     assert store.check()["history"]["abrupt"]
     store.close()
 
@@ -970,7 +970,7 @@ def test_a_damaged_line_before_a_stop_mark(make):
     assert store.add("log", A, "new") == 6            # the stop was normal
     store.close()
     assert data_of(0) == before and files() == [0, 1]
-    assert marks(make().list("log")) == [(2, 1)]
+    assert marks(make().read("log")) == [(2, 1)]
 
 def test_a_line_that_is_not_a_list_does_not_stop_the_store(make):
     """The checksum is correct"""
@@ -983,7 +983,7 @@ def test_a_line_that_is_not_a_list_does_not_stop_the_store(make):
     with open("log/1.index", "ab") as file:
         file.write(close_line("(other (1) (2)"))
     store = make(file_size=SIZE)
-    assert len(payloads(store.list("log", [A, B]))) == 59
+    assert len(payloads(store.read("log", [A, B]))) == 59
     store.close()
 
 def test_a_large_file_number_and_a_large_file_size(make):
@@ -1015,8 +1015,8 @@ def test_check_changes_nothing(make):
         report = reader.check(quick)["log"]
         assert set(report["sources"]) ==  \
             {A, B, "aikotest/host/3/0/log"}
-    reader.list("log", [A])
-    reader.list("log", after=record_store_module.BEGINNING)
+    reader.read("log", [A])
+    reader.read("log", after=record_store_module.BEGINNING)
     assert reader.flush() is True
     assert reader.close() is True
     assert snapshot() == before
@@ -1073,12 +1073,12 @@ def test_a_reader_follows_a_store_that_is_in_use(make):
         store.add("log", A, str(index))
         if index % 7 == 0:
             store.flush()
-        records = reader.list("log", after=position)
+        records = reader.read("log", after=position)
         seen += payloads(records)
         if records:
             position = records[-1].position
     store.close()
-    seen += payloads(reader.list("log", after=position))
+    seen += payloads(reader.read("log", after=position))
     assert seen == [str(index) for index in range(100)]
 
 def test_a_store_that_was_copied_is_refused_until_root_is_changed(
@@ -1099,10 +1099,10 @@ def test_a_store_that_was_copied_is_refused_until_root_is_changed(
     os.symlink(copy, ".root")
     store = make(file_size=SIZE)
     store.add("log", A, "in the copy")
-    assert len(payloads(store.list("log"))) == 61
+    assert len(payloads(store.read("log"))) == 61
     store.close()
     os.chdir(store_path)
-    assert len(payloads(make(file_size=SIZE).list("log"))) == 60
+    assert len(payloads(make(file_size=SIZE).read("log"))) == 60
 
 # T2.6: names from the bus
 
@@ -1144,10 +1144,10 @@ def test_no_name_makes_a_file(make, tmp_path):
     assert sorted(os.listdir(tmp_path.parent)) == outside
     store = make()
     for name in correct:
-        record, mark = store.list("log", [name])
+        record, mark = store.read("log", [name])
         assert (record.source, record.payload) == (name, f"text {name}")
         assert (mark.source, mark.flag) == (name, "ended")
-        record, = store.list("history", [name])
+        record, = store.read("history", [name])
         assert (record.key, record.payload) == (name, f"value {name}")
     assert store.check()["log"]["problems"] == []
     store.close()
@@ -1188,7 +1188,7 @@ def redact_mark(number, target):
         number, NOW, "redact", target, [(0, 0, 100)])
 
 def value_of(store, number, kind="log", **arguments):
-    record, = [record for record in store.list(kind, **arguments)
+    record, = [record for record in store.read(kind, **arguments)
                if record.number == number]
     return record.payload, record.flag
 
@@ -1204,7 +1204,7 @@ def test_an_update_line_is_applied(make, kind):
             ("second é\n", "updated")
         assert value_of(store, 4, kind, **arguments) == ("", "updated")
         assert value_of(store, 5, kind, **arguments) == ("é 5\n", None)
-    records = store.list(kind)
+    records = store.read(kind)
     assert [record.number for record in records] == list(range(10))
     before = lines_of(0, kind)[3]
     assert (records[3].at, records[3].source, records[3].position[0]) ==  \
@@ -1241,7 +1241,7 @@ def test_a_redact_line_hides_the_record(make, kind):
             for number in (3, 4, 5):
                 assert value_of(store, number, kind, **arguments) ==  \
                     (None, "redacted")
-        records = store.list(kind)
+        records = store.read(kind)
         assert [r.number for r in records] == list(range(10))
         assert {r.source for r in records} == {A}
         assert records[4].key == ("key 4" if kind == "history" else None)
@@ -1283,9 +1283,9 @@ def test_an_unknown_word_is_ignored_and_counted(make):
     store = write_lines(make, "log", lambda number: [
         close_line(f"(future {number} {NOW} {A} 4:text"),
         close_line(f"(mark {number + 1} {NOW} future x")])
-    assert payloads(store.list("log")) ==  \
+    assert payloads(store.read("log")) ==  \
         [f"é {index}\n" for index in range(10)]
-    assert marks(store.list("log")) == []
+    assert marks(store.read("log")) == []
     assert files() == [0]                             # this is no damage
     report = store.check()["log"]
     assert report["unknown"] == 2
@@ -1317,3 +1317,104 @@ def test_storage_and_hyperspace_are_not_changed(make, tmp_path):
     assert os.path.islink("log") and os.path.islink("log/0")
 
 # --------------------------------------------------------------------------- #
+
+# --------------------------------------------------------------------------- #
+# T3.3: the newest records of the newest sources, and the lock
+
+def newest(store, sources=9, count=9, files=9, select=lambda source: True):
+    return [(source, payloads(records)) for source, records in
+            store.newest("log", select, sources, count, files)]
+
+def test_the_newest_records_of_the_newest_sources(make):
+    store = make(file_size=400)
+    for index in range(12):
+        store.add("log", A if index % 3 else B, f"text {index}")
+        store.flush()
+    store.add("log", A, None)                        # a mark is not counted
+    store.add("log", A, b"\xff\x00")
+    store.flush()
+    assert len(files()) > 2
+    a = [f"text {index}" for index in (1, 2, 4, 5, 7, 8, 10, 11)]
+    b = [f"text {index}" for index in (0, 3, 6, 9)]
+
+    assert newest(store) == [(B, b), (A, [*a, b"\xff\x00"])]
+    assert newest(store, count=2) == [(B, b[-2:]), (A, [a[-1], b"\xff\x00"])]
+    assert newest(store, sources=1, count=2) == [(A, [a[-1], b"\xff\x00"])]
+    assert newest(store, select=lambda source: source == B) == [(B, b)]
+    store.close()
+
+    os.remove("log/0.index")                         # it is made again
+    store = make(file_size=400)
+    assert newest(store) == [(B, b), (A, [*a, b"\xff\x00"])]
+    store.close()
+
+def test_newest_has_a_bound_on_files(make, monkeypatch):
+    store = make(file_size=300)
+    store.add("log", B, "old")
+    for index in range(40):
+        store.add("log", A, f"text {index}")
+    store.close()
+    assert len(files()) > 12
+    store = make(file_size=300)
+    opened = set()
+    pieces_at = record_store_module._Sequence._pieces_at
+    monkeypatch.setattr(record_store_module._Sequence, "_pieces_at",
+        lambda self, name, offsets:
+            opened.add(name) or pieces_at(self, name, offsets))
+
+    (source, texts), = newest(store, files=3, count=99)
+
+    assert source == A and texts[-1] == "text 39" and "text 0" not in texts
+    assert opened == set(files()[-3:])
+    store.close()
+
+def test_newest_after_a_write_error_has_each_record_one_time(make):
+    """The records of the error are in two files, with the same numbers"""
+
+    host = Faulty()
+    store = make(host=host)
+    store.add("log", A, "first")
+    host.fail.add("flush")
+    store.add("log", A, "second")
+    assert store.flush() is False
+    host.fail.clear()
+    assert store.flush() is True
+    assert [words(name).count("record") for name in files()] == [2, 1]
+
+    assert newest(store) == [(A, ["first", "second"])]
+    store.close()
+
+def test_the_lock_is_for_one_process(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(record_store_module, "LOCK_TIMEOUT", 0.1)
+    lock = record_store_module.lock_store()
+    assert open("lock").read() == "(store 1 56ee3ed5)\n"
+    assert os.stat("lock").st_mode & 0o777 == 0o600
+    assert record_store_module.is_store_locked()
+
+    with pytest.raises(ValueError, match="in use"):
+        record_store_module.lock_store()
+
+    os.close(lock)
+    assert not record_store_module.is_store_locked()
+    os.close(record_store_module.lock_store())
+    assert open("lock").read() == "(store 1 56ee3ed5)\n"
+
+@pytest.mark.parametrize("data, is_correct", [
+    (record_store_module._close_line("(store 2"), False),
+    (record_store_module._close_line("(store 1"), True),
+    (b"", True), (b"(store 9 damaged", True)])
+def test_the_version_of_the_store(tmp_path, monkeypatch, data, is_correct):
+    """A later version is refused.  An abrupt stop can leave part of a line"""
+
+    monkeypatch.chdir(tmp_path)
+    with open("lock", "wb") as file:
+        file.write(data)
+    if is_correct:
+        os.close(record_store_module.lock_store())
+        assert open("lock").read() == "(store 1 56ee3ed5)\n"
+    else:
+        with pytest.raises(ValueError, match="version 2"):
+            record_store_module.lock_store()
+        assert open("lock", "rb").read() == data
+        assert not record_store_module.is_store_locked()

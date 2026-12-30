@@ -202,19 +202,16 @@ Design points:
   `"message"` queue handler, subscribes `on_registrar()` to the bootstrap
   topic, constructs the MQTT connection (falling back to Castaway), and
   creates the `ContextManager(aiko, aiko.message)` global.
-- `topic_matcher()` intentionally supports literal topics, a trailing `#`,
-  and `+` wildcards — but its semantics are narrower than MQTT's:
-  the `#` branch matches exactly one extra level (`tokens[:-1] ==
-  wildcard_tokens[:-1]` requires equal depth), and the `+` branch compares
-  only the first and last tokens, so `a/+/c` also matches `a/x/y/c`.
-  Subscriptions are made with the real MQTT semantics, so mismatches
-  surface as unmatched (dropped) or over-matched deliveries.
-- **Suspected bug — `remove_message_handler()`**: when the last handler for
-  a topic is removed, the binary-topic branch erases from
-  `_message_handlers_wildcard_topics` (a *list*) instead of
-  `_message_handlers_binary_topics`, and `del list[topic]` raises
-  `TypeError`. The wildcard branch has the same list-against-dict problem
-  (should be `.remove(topic)`).
+- `topic_matcher()` uses the rules of MQTT for `+` and `#`, from
+  `utilities/topic_filter.py`. The subscriptions use the same rules, so each
+  message that arrives goes to the handlers that asked for it.
+- One message calls a handler one time, also when several filters of that
+  handler agree with the topic. An MQTT server can send one copy for each
+  subscription that agrees. A Service with filters that overlap thus uses
+  `topic_filter_cover()`, as the Recorder does.
+- `add_message_handler(..., binary=True)` gives the payload as bytes, for that
+  handler only. For each other handler, a payload that is not UTF-8 text is
+  ignored, with a warning.
 - **Suspected bug — Service id reuse**: `remove_service()` decrements
   `service_count`, which `add_service()` uses to mint ids — after
   add, add, remove, the next add reuses a live Service's id and topic path.

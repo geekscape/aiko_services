@@ -20,10 +20,12 @@
 # - The whole ring buffer in the shared state, once that is settled
 
 from collections import deque
+from types import SimpleNamespace
 
 import pytest
 
 import aiko_services as aiko
+from aiko_services.main.process import ProcessImplementation
 from aiko_services.main.recorder import (
     LRU_CACHE_SIZE, RING_BUFFER_SIZE, RecorderImpl, SERVICE_TYPE,
 )
@@ -41,6 +43,12 @@ class FakeECProducer:
 
     def add_handler(self, handler):
         self.handler = handler
+
+    def get(self, item_name):
+        item = self.share
+        for key in item_name.split("."):
+            item = item.get(key) if isinstance(item, dict) else None
+        return item
 
     def update(self, item_name, item_value):
         self.updates.append((item_name, item_value))
@@ -248,6 +256,7 @@ def test_a_bad_size_leaves_the_one_in_force(recorder, item_name, value):
     in_force = actor.share[item_name]
 
     actor._ec_producer_change_handler("update", item_name, value)
+    actor._correct_timer()
 
     assert actor.share[item_name] == in_force
     assert (item_name, in_force) in actor.ec_producer.updates
@@ -274,14 +283,51 @@ def test_the_recorder_is_an_actor():
     assert issubclass(Recorder, aiko.Actor)
     assert aiko.FunctionGate in Recorder.__mro__
 
-def test_only_the_recorders_own_functions_are_allowed():
-    """P12: and "recorder_handler" is a subscription callback, which no
-    client calls, so it is not on the list"""
+def test_the_protocol_is_version_1():
+    """A client discovers the complete text, so "recorder:0" has a different
+    one.  The Dashboard selects its page with the name only"""
+
+    from aiko_services.ide.tui.dashboard.recorder_plugin import plugins
+    from aiko_services.main.recorder import PROTOCOL
+
+    assert PROTOCOL == f"{aiko.SERVICE_PROTOCOL_AIKO}/recorder:1"
+    assert "recorder" in plugins
+
+def test_the_allow_list():
+    """P12: "exit" has the one name for the end of the process, so "stop" is
+    refused.  "recorder_handler" is a subscription callback, which no client
+    calls"""
 
     from aiko_services.main.recorder import FUNCTIONS
 
-    assert FUNCTIONS == frozenset(
-        {"record_start", "record_stop", "set_log_level", "stop"})
+    assert {"exit", "record_start", "record_stop", "set_log_level"}  \
+        <= FUNCTIONS
+    assert FUNCTIONS.isdisjoint({"stop", "recorder_handler", "run"})
+    assert all(callable(getattr(RecorderImpl, name)) for name in FUNCTIONS)
+
+def test_exit_is_a_normal_stop(recorder, monkeypatch):
+    stops = []
+    monkeypatch.setattr(aiko.process, "terminate",
+        lambda exit_status=0: stops.append(exit_status))
+    actor = recorder()
+    posted = []
+    actor._post_message = lambda topic, name, args: posted.append((name, args))
+
+    actor._topic_in_handler(None, "t/in", "(stop)")
+    actor._topic_in_handler(None, "t/in", "(exit)")
+    assert posted == [("exit", [])]
+
+    actor.exit()
+    assert stops == [0]
+
+def test_record_stop_keeps_the_stored_records(recorder):
+    actor = recorder()
+    deliver(actor, TOPIC, "text")
+
+    actor.record_stop(TOPIC)
+
+    assert actor.get_records(TOPIC) == ["text"]
+    assert actor.share["lru_cache"][TOPIC] == "text"
 
 def test_the_gate_denies_what_is_not_a_function(recorder):
     actor = recorder()
@@ -364,3 +410,139 @@ def test_a_cache_size_below_one_is_refused():
         LRUCache(2).resize(0)
 
 # --------------------------------------------------------------------------- #
+
+# Overlapping filters ----------------------------------------------------- #
+
+@pytest.fixture
+def process(monkeypatch):
+    """A process of its own, which delivers a message as the event loop does"""
+
+    process = ProcessImplementation()
+    for name in ("add_message_handler", "remove_message_handler"):
+        monkeypatch.setattr(aiko.process, name, getattr(process, name))
+    return process
+
+def send_to(process, topic, payload):
+    process.on_message_queue_handler(
+        SimpleNamespace(topic=topic, payload=payload), "message")
+
+def test_overlapping_filters_store_a_record_one_time(recorder, process):
+    """One message that agrees with three filters is one record, also after
+    one of the filters is removed"""
+
+    actor = recorder()
+    actor.record_start("aiko/+/+/+/log")
+    actor.record_start("aiko/host/+/+/log")
+
+    send_to(process, TOPIC, b"first")
+    actor.record_stop("aiko/host/+/+/log")
+    send_to(process, TOPIC, b"second")
+
+    assert actor.get_records(TOPIC) == ["first", "second"]
+    assert actor.share["metrics"]["records"] == 2
+
+# A payload that is not text ---------------------------------------------- #
+
+@pytest.mark.parametrize("topic_filter", [TOPIC, "aiko/+/+/+/log"])
+def test_a_payload_that_is_not_text_is_a_record(
+    recorder, process, topic_filter):
+
+    actor = recorder()
+    actor.record_start(topic_filter)
+
+    send_to(process, TOPIC, b"\xff\xfe\x00")
+    assert actor.share["lru_cache"][TOPIC] == "binary: 3 bytes"
+    send_to(process, TOPIC, "clé".encode())
+
+    assert actor.get_records(TOPIC) == [b"\xff\xfe\x00", "clé"]
+    assert actor.share["lru_cache"][TOPIC] == "clé"
+
+# One subscription for filters that overlap -------------------------------- #
+
+LOGS = "aiko/+/+/+/log"
+HOST_LOGS = "aiko/host/+/+/log"
+OTHER_LOGS = "aiko/other/+/+/log"
+
+def topics_of(process):
+    """The subscriptions, without those of each Actor"""
+
+    return sorted(topic for topic in process._message_handlers
+                  if not topic.endswith(("/in", "/control")))
+
+def test_filters_that_overlap_have_one_subscription(recorder, process):
+    actor = recorder()                              # it records TOPIC
+    actor.record_start(HOST_LOGS)
+    actor.record_start(LOGS)
+    actor.record_start("aiko/+/+/+/out")
+
+    assert topics_of(process) == [LOGS, "aiko/+/+/+/out"]
+    assert actor.share["filters"] == [TOPIC, HOST_LOGS, LOGS, "aiko/+/+/+/out"]
+
+def test_a_wider_subscription_records_only_what_a_filter_has(
+    recorder, process):
+    """The two filters are parts of one subscription, which has more topics
+    than both.  Four filters are active"""
+
+    actor = recorder(lru_cache_size=9)
+    actor.record_start("aiko/host/+/2/log")
+    actor.record_start("aiko/+/7/2/log")
+    actor.record_start("aiko/+/+/+/out")
+    assert topics_of(process) == [
+        "aiko/+/+/+/out", "aiko/+/+/2/log", TOPIC]
+
+    expected = {TOPIC, "aiko/host/5/2/log", "aiko/other/7/2/log",
+                "aiko/host/7/2/log", "aiko/other/5/2/out"}
+    for topic in [*expected, "aiko/other/5/2/log"]:
+        send_to(process, topic, b"text")
+
+    assert {topic for topic in expected
+            if actor.get_records(topic) == ["text"]} == expected
+    assert actor.get_records("aiko/other/5/2/log") == []
+    assert actor.share["metrics"]["records"] == len(expected)
+
+def test_the_subscription_follows_the_filters(recorder, process):
+    actor = recorder()
+    actor.record_start(OTHER_LOGS)
+    actor.record_start(LOGS)
+    assert topics_of(process) == [LOGS]
+
+    actor.record_stop(LOGS)
+    assert topics_of(process) == [TOPIC, OTHER_LOGS]
+
+    actor.record_stop(TOPIC)
+    actor.record_stop(OTHER_LOGS)
+    assert topics_of(process) == []
+
+    actor.record_start(LOGS)
+    send_to(process, TOPIC, b"text")
+    assert actor.get_records(TOPIC) == ["text"]
+
+def test_a_change_of_filters_has_no_time_with_no_subscription(
+    recorder, process, monkeypatch):
+    """The new subscription is first, so that no message is lost"""
+
+    calls = []
+    for name in ("add_message_handler", "remove_message_handler"):
+        def record(handler, topic, *arguments, name=name, **options):
+            calls.append((name[:3], topic))
+            getattr(process, name)(handler, topic, *arguments, **options)
+        monkeypatch.setattr(aiko.process, name, record)
+    actor = recorder()
+    calls.clear()
+
+    actor.record_start(LOGS)
+    actor.record_stop(LOGS)
+
+    assert calls == [
+        ("add", LOGS), ("rem", TOPIC), ("add", TOPIC), ("rem", LOGS)]
+
+@pytest.mark.parametrize("topic_filter",
+    ["", "a#", "aiko/#/log", "aiko/b+/log", ["aiko/+"], None])
+def test_a_filter_that_is_not_valid_is_refused(
+    recorder, process, topic_filter):
+
+    actor = recorder()
+    actor.record_start(topic_filter)
+
+    assert actor.share["filters"] == [TOPIC]
+    assert topics_of(process) == [TOPIC]

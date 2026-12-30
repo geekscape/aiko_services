@@ -148,8 +148,8 @@ STORE/history/...       the same names
 - *Maximum size.* The active file closes when the next line does not fit in
   8,388,608 bytes. A line is never in two files. A line that is larger is not
   stored, and is counted in `metrics.not_stored`.
-- *`binary` lines.* The store accepts bytes (T2.3). In the MVP, the Recorder
-  subscribes to text only, so it writes none.
+- *`binary` lines.* The Recorder gets each payload as bytes. A payload that is
+  not UTF-8 text becomes a `binary` line, and each other one a `record` line.
 - *Permissions.* Each file is readable and writable only by its owner.
 - *Lines of `changes`.* Each one is the same bytes as the line in the sequence,
   with the same number. Both are flushed before the reply.

@@ -31,7 +31,7 @@ def expect(store, confirmed, possible, lost_maximum=0):
     abrupt mark goes over it, or it is newer than the last correct line.
     Gives how many confirmed records are lost"""
 
-    listed = store.list("log")
+    listed = store.read("log")
     records = [r for r in listed if r.source != "*"]
     found = {record.number: record.payload for record in records}
     assert len(found) == len(records)                 # each one time
@@ -62,7 +62,7 @@ def expect_continue(make, confirmed, possible, lost_maximum=0, **arguments):
     confirmed = {**confirmed, number: "new"}
     reader = make(file_size=SIZE, read_only=True)
     assert expect(reader, confirmed, possible, lost_maximum) == lost
-    assert reader.list("log")[-1].payload == "new"
+    assert reader.read("log")[-1].payload == "new"
     return lost
 
 def make_store(make, count=60, close=True):
@@ -313,7 +313,7 @@ def test_a_power_failure(make, tmp_path):
             host.fail(source, done)
             if adding is not None:   # no client knows its number
                 reader = make(file_size=SIZE, read_only=True)
-                if adding not in [r.number for r in reader.list("log")]:
+                if adding not in [r.number for r in reader.read("log")]:
                     possible.pop(adding)
         expect_continue(make, confirmed, possible)
         for name in ("summary", "changes"):
@@ -347,7 +347,7 @@ def attack(make, tmp_path, name, change, lost_maximum, is_start, counts):
     problems = reader.check()["log"]["problems"]
     assert problems                                   # doctor reports it
     for source in (A, B):
-        for record in reader.list("log", [source], 100):
+        for record in reader.read("log", [source], 100):
             if record.source != "*":
                 assert record.source == source
                 assert possible[record.number] == record.payload
@@ -501,7 +501,7 @@ def one_error(make, name, at, length):
             if index % 3 == 0 and store.flush():
                 confirmed.update(waits)
                 waits = {}
-        records = store.list("log")
+        records = store.read("log")
         assert [r.payload for r in records if r.source != "*"][-25:] ==  \
             [f"{start} {index}" for index in range(25)]
         if start == 0:
