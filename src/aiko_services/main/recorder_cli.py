@@ -4,7 +4,7 @@
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Usage
 # ~~~~~
-# aiko_recorder [run] [OPTIONS] [TOPIC_PATH_FILTER]
+# aiko_recorder run [OPTIONS] [TOPIC_PATH_FILTER]
 # aiko_recorder exit
 # aiko_recorder list [-b] [SOURCE ...]
 # aiko_recorder read [-b] [-f] [-n COUNT] [--since TIME] [SOURCE ...]
@@ -532,22 +532,12 @@ def read_from_store(store, kind, sources, count, record_filter, follow,
 # --------------------------------------------------------------------------- #
 # Commands
 
-class RecorderGroup(click.Group):
-    """The Recorder runs if there is no sub-command: an option is first, or
-    an argument with a "/".  Each other unknown word is an error"""
-
-    def parse_args(self, context, arguments):
-        first = arguments[0] if arguments else "-"
-        if first != "--help" and (first.startswith("-") or "/" in first):
-            arguments = ["run", *arguments]
-        return super().parse_args(context, arguments)
-
-@click.group(cls=RecorderGroup)
+@click.group()
 def main():
     """Record the log records of Services, and show them
 
-    With no sub-command, "run" is used.  "list" and "read" ask the running
-    Recorder.  With "--bootstrap", "-b", they read its store directly"""
+    "list" and "read" ask the running Recorder.  With "--bootstrap", "-b",
+    they read its store directly"""
 
 @main.command(name="run")
 @click.option("--lru_cache_size", "-l", type=click.INT,
@@ -888,7 +878,7 @@ class Doctor:
                 else "No process has the lock of the store"
             self.add(area, WARNING, f"{text}, and {reason}",
                 "Examine the MQTT server and the Registrar" if self.is_locked
-                or end == "no server" else 'Start it: "aiko_recorder"')
+                or end == "no server" else 'Start it: "aiko_recorder run"')
             return
         if len(correct) > 1:
             self.add(area, WARNING, f"{len(correct)} Recorders operate: "

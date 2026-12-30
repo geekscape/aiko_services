@@ -17,7 +17,7 @@
 #
 # Usage
 # ~~~~~
-# aiko_recorder [run] [--lru_cache_size N] [--ring_buffer_size N]
+# aiko_recorder run [--lru_cache_size N] [--ring_buffer_size N]
 #               [--store STORAGE_URL | --no_store]
 #               [--reply_limit N] [--write_period SECONDS]
 #               [--storage_free PERCENT] [TOPIC_FILTER]
@@ -28,8 +28,8 @@
 # and   STORAGE_URL  defaults to "file:~/.aiko_services/recorder/<namespace>/"
 #
 #   mosquitto_sub -t '#' -v        # watch everything, in another terminal
-#   aiko_registrar &
-#   aiko_recorder &
+#   aiko_registrar run &
+#   aiko_recorder run &
 #   aiko_dashboard                 # select the Recorder, then press S
 #
 # Both sizes are shared variables as well as options, so a Dashboard
@@ -37,7 +37,7 @@
 # once, and a smaller ring buffer keeps the newest records.  Small sizes
 # are how a person sees the edge cases sooner ...
 #
-#   aiko_recorder -l 2 -r 2        # two topics, two records each
+#   aiko_recorder run -l 2 -r 2    # two topics, two records each
 #
 # An Actor, so a client adds a filter while it runs ...
 #

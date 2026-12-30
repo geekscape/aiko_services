@@ -12,7 +12,7 @@ source:
 related: [design_overview, process, service, discovery, share, connection,
   state, event, message, transport, dashboard, lifecycle]
 version: "0.6"
-last_updated: 2026-12-29
+last_updated: 2026-12-30
 ---
 
 # Registrar
@@ -40,7 +40,7 @@ disappears (work-in-progress — see the roadmap).
 started in every Aiko Services system:
 
 ```bash
-aiko_registrar &
+aiko_registrar run &
 aiko_dashboard        # everything the Dashboard shows comes via the Registrar
 ```
 
@@ -52,9 +52,12 @@ The console script is `aiko_registrar` (defined in `pyproject.toml`). The
 module fallback is `src/aiko_services/main/registrar.py`:
 
 ```bash
-aiko_registrar          # run a Registrar Service (foreground)
-aiko_registrar &        # ... or in the background
+aiko_registrar run      # run a Registrar Service (foreground)
+aiko_registrar run &    # ... or in the background
 ```
+
+There is no default sub-command. Before 2026-12-30, `aiko_registrar` alone also
+ran the Registrar.
 
 There are no options yet — `--primary` (force take-over of the primary
 role), `show [registrar_filter]` and `kill service_filter` appear in the

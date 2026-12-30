@@ -218,7 +218,7 @@ else depends on:
 export AIKO_MQTT_HOST=localhost
 export AIKO_NAMESPACE=aikotest
 
-$VENV/bin/aiko_registrar &                  # note the pid it prints
+$VENV/bin/aiko_registrar run &                  # note the pid it prints
 REGISTRAR_PID=$!
 $VENV/bin/aiko_dashboard                    # 'x' or 'q' to leave
 kill $REGISTRAR_PID                         # the exact pid, never a pattern
@@ -301,7 +301,7 @@ would leave the Chat Server orphaned.
 ```bash
 cat > /home/$USERNAME/${HOST}_supervisor.json <<EOF
 [
-  "true  aiko_registrar",
+  "true  aiko_registrar run",
 
   {"enabled": true,
    "command": "aiko_hyperspace run",
@@ -315,7 +315,7 @@ cat > /home/$USERNAME/${HOST}_supervisor.json <<EOF
    "command": ["aiko_chat", "run", "--llm"],
    "cwd":     "/home/$USERNAME/chat/_chat_server_"},
 
-  "false aiko_recorder"
+  "false aiko_recorder run"
 ]
 EOF
 $VENV/bin/python3 -c "import json,sys; d=json.load(open(sys.argv[1]));
@@ -332,7 +332,7 @@ An entry is either a **string** or an **object**. Both forms must have the
 
 Entry by entry:
 
-1. **`"true  aiko_registrar"`** — first, because the others discover through
+1. **`"true  aiko_registrar run"`** — first, because the others discover through
    it. The order is advisory, not a dependency: entries start in file order
    with no readiness wait, and Services retry discovery.
 2. **HyperSpace** — `aiko_hyperspace run` with no `STORAGE_URL` means the
@@ -343,7 +343,7 @@ Entry by entry:
 4. **The `--llm` variant, disabled** — the command as a **list**, which needs
    no quoting rules at all. Enable this *or* entry 3, never both. It needs
    `ollama` reachable.
-5. **`"false aiko_recorder"`** — the flag doing its original job: present in
+5. **`"false aiko_recorder run"`** — the flag doing its original job: present in
    the definition, not running.
 
 JSON has no comments, which is why the notes are here. Two traps:
@@ -486,7 +486,7 @@ journalctl --header | grep -m1 'File path'      # expect /var/log/journal/...
 journalctl -u $HOST -n 60 --no-pager
 ```
 
-Expect `Create: <000001> ['aiko_registrar']`, two more `Create:` lines for
+Expect `Create: <000001> ['aiko_registrar', 'run']`, two more `Create:` lines for
 HyperSpace and the Chat Server, and `Disabled:` for each `false` entry.
 
 ```bash

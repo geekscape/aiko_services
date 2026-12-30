@@ -13,7 +13,7 @@ source:
 related: [design_overview, process, actor, component, context, hook,
   registrar, discovery, share, message, transport]
 version: "0.6"
-last_updated: 2026-08-01
+last_updated: 2026-12-30
 ---
 
 # Service

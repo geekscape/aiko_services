@@ -12,7 +12,7 @@ source:
 related: [design_overview, event, connection, message, service, actor,
   registrar, discovery, share, process_manager]
 version: "0.6"
-last_updated: 2026-08-01
+last_updated: 2026-12-30
 ---
 
 # Process

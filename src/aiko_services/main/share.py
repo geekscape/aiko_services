@@ -2,7 +2,7 @@
 #
 # Usage
 # ~~~~~
-# aiko_registrar
+# aiko_registrar run
 # ./share.py sc_test  # ServicesCache test
 #
 # ./share.py ec_test  # EventualConsistency test

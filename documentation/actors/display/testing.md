@@ -111,7 +111,7 @@ full. `applet --list` needs no Actor. Nothing is wider than 80 columns.
 Terminal 1:
 
 ```bash
-aiko_registrar &
+aiko_registrar run &
 aiko_display run -o terminal                  # [mac] emulated in the terminal
 aiko_display run -o window                    # [mac] emulated in a pygame window
 aiko_display run -o png --png /tmp/oled.png   # [mac] the newest frame as a PNG

@@ -29,8 +29,8 @@
 #
 #   [
 #     "true  mosquitto -c 0_mosquitto.conf",
-#     "true  aiko_registrar",
-#     "false aiko_recorder"
+#     "true  aiko_registrar run",
+#     "false aiko_recorder run"
 #   ]
 #
 # The flag lets a process be disabled, but stay in the definition.

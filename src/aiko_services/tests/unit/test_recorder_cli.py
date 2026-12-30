@@ -70,19 +70,18 @@ def runs(monkeypatch):
         "lru_cache_size": 2, "topic_path_filter": "aiko/#"}),
     (["aiko/#", "-r", 3], {
         "ring_buffer_size": 3, "topic_path_filter": "aiko/#"})])
-def test_the_earlier_forms_of_the_command(command, runs, arguments, expected):
+def test_run(command, runs, arguments, expected):
     default = {"lru_cache_size": 128, "ring_buffer_size": 128,
         "topic_path_filter": f"{get_namespace()}/+/+/+/log"}
-    for prefix in ([], ["run"]):
-        result = command(*prefix, *arguments)
-        assert result.status == 0, result.result.output
-        init_args = runs.pop()
-        assert {name: init_args[name] for name in default} ==  \
-            {**default, **expected}
+    result = command("run", *arguments)
+    assert result.status == 0, result.result.output
+    init_args = runs.pop()
+    assert {name: init_args[name] for name in default} ==  \
+        {**default, **expected}
 
 def test_the_options_of_the_store(command, runs):
-    command("--store", "file:x", "--reply_limit", 7, "--write_period", 0.5,
-        "--storage_free", 3)
+    command("run", "--store", "file:x", "--reply_limit", 7,
+        "--write_period", 0.5, "--storage_free", 3)
     init_args = runs.pop()
     assert [init_args[name] for name in ("store_url", "reply_limit",
         "write_period", "storage_free")] == ["file:x", 7, 0.5, 3]
@@ -94,6 +93,13 @@ def test_an_unknown_word_does_not_start_a_recorder(command, runs, word):
     result = command(word)
     assert result.status == 2 and "No such command" in result.error
     assert runs == []
+
+@pytest.mark.parametrize("arguments", [
+    [], ["-l", 2], ["--store", "file:x"], ["aiko/+/+/+/out"]])
+def test_there_is_no_default_command(command, runs, arguments):
+    result = command(*arguments)
+    assert runs == []
+    assert "Usage:" in result.result.output + result.error
 
 def test_help_shows_each_command(command, runs):
     result = command("--help")

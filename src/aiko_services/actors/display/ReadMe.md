@@ -42,7 +42,7 @@ pip install pygame            # optional: the desktop window emulation
 
 ```bash
 export AIKO_MQTT_HOST=localhost
-aiko_registrar &
+aiko_registrar run &
 aiko_display run -a 0x3C         # on the SBC with the OLED
 aiko_display run -o terminal     # or emulated, on any host
 ```

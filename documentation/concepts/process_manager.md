@@ -111,7 +111,7 @@ flag, `true` or `false`, and then the command and its arguments:
 ```json
 [
   "true  mosquitto -c 0_mosquitto.conf",
-  "true  aiko_registrar",
+  "true  aiko_registrar run",
   "false aiko_pipeline create pipeline.json -ll debug"
 ]
 ```

@@ -35,8 +35,8 @@ in its [shared state](share.md), for example on the
 before it stopped, without a connection to each process:
 
 ```bash
-aiko_registrar &
-aiko_recorder &
+aiko_registrar run &
+aiko_recorder run &
 ```
 
 ```bash
@@ -49,14 +49,13 @@ aiko_recorder read --since 15m --level WARNING
 
 | Command | Function |
 |---|---|
-| `aiko_recorder [run] [OPTIONS] [TOPIC_PATH_FILTER]` | Run the Recorder |
+| `aiko_recorder run [OPTIONS] [TOPIC_PATH_FILTER]` | Run the Recorder |
 | `aiko_recorder exit` | Stop the Recorder, after its records are stored |
 | `aiko_recorder list [SOURCE ...]` | List the sources: number of records, first and last time |
 | `aiko_recorder read [SOURCE ...]` | Show stored records, oldest first |
 | `aiko_recorder doctor` | Examine the store and the Recorder, and change nothing |
 
-**`run`** is the default sub-command. An option first, or an argument with a
-`/`, also starts it. `TOPIC_PATH_FILTER` is an MQTT topic filter, and defaults
+**`run`** starts the Recorder. There is no default sub-command. `TOPIC_PATH_FILTER` is an MQTT topic filter, and defaults
 to `{namespace}/+/+/+/log`, the log topic of each process in the namespace.
 
 | Option | Function |
@@ -386,7 +385,7 @@ part. E3 makes it.
 ### Command line
 
 ```bash
-aiko_recorder [run] [OPTIONS] [TOPIC_PATH_FILTER]
+aiko_recorder run [OPTIONS] [TOPIC_PATH_FILTER]
 aiko_recorder exit
 aiko_recorder list   [-b] [SOURCE ...]
 aiko_recorder read   [-b] [-f] [-n COUNT] [--since TIME] [SOURCE ...]

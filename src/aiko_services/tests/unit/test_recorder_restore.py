@@ -29,6 +29,9 @@ from aiko_services.main.utilities import parse
 from aiko_services.tests.unit.test_record_store import Faulty
 from aiko_services.tests.unit.test_recorder import FakeECProducer
 
+# Percent of the real disk that must be free, for the tests that write to it
+STORAGE_FREE = os.environ.get("AIKO_TEST_STORAGE_FREE", "3")
+
 A = "aikotest/host/1/0/log"
 B = "aikotest/host/2/0/log"
 LOGS = "aikotest/+/+/+/log"
@@ -414,8 +417,8 @@ def run(tmp_path):
 
     def start_process(*arguments):
         process = subprocess.Popen(
-            [sys.executable, "-c", PROCESS, "--store", "file:store",
-             "--storage_free", "0", *arguments], cwd=tmp_path,
+            [sys.executable, "-c", PROCESS, "run", "--store", "file:store",
+             "--storage_free", STORAGE_FREE, *arguments], cwd=tmp_path,
             env=environment, stdin=subprocess.DEVNULL, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         processes.append(process)

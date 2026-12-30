@@ -1,3 +1,12 @@
+import warnings
+
+# "python -m aiko_services.main.recorder" imports this package first, which
+# imports that module.  "runpy" then shows a warning, because Python runs the
+# module one more time as "__main__".  That is correct here: the Interfaces
+# name their Implementations by module path, so they never use that copy
+warnings.filterwarnings("ignore", category=RuntimeWarning,
+    message=r"'aiko_services\..*' found in sys\.modules after import of")
+
 import aiko_services.main
 
 __version__ = "0.8-dev"

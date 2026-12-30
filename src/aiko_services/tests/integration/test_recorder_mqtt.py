@@ -7,6 +7,7 @@
 # pytest src/aiko_services/tests/integration/test_recorder_mqtt.py
 
 import json
+import os
 import signal
 import time
 
@@ -43,9 +44,13 @@ event.add_timer_handler(show, 0.2)
 aiko.process.run()
 """
 
+# Percent of the real disk that must be free, for a Recorder that stores.
+# The default of the Recorder is 10, and a development host can have less
+STORAGE_FREE = os.environ.get("AIKO_TEST_STORAGE_FREE", "3")
+
 # Runs the Recorder as its command does, with its store in "store"
-STORE = ("-c", "from aiko_services.main.recorder import main; main()",
-         "--store", "file:store", "--storage_free", "0")
+STORE = ("-c", "from aiko_services.main.recorder import main; main()", "run",
+         "--store", "file:store", "--storage_free", STORAGE_FREE)
 
 # Writes a store with many records: SOURCE COUNT TEXT
 FILL = """
@@ -141,6 +146,29 @@ def start_recorder(server, *arguments):
         return wait_for(replies.payloads, 0.2)
     assert wait_for(answers, 10), server.output(recorder)
     return recorder, topic
+
+def test_the_free_space_of_the_real_disk(server):
+    """More than the disk has, then less, then more: a client changes the
+    limit while the Recorder operates"""
+
+    recorder = server.start(*STORE[:-1], "99")
+    states = server.collect(f"{server.namespace}/test/1/1/state")
+    source = f"{server.namespace}/{get_hostname()}/{recorder.pid}"
+
+    def state(expected):
+        def is_expected():
+            server.publish(f"{source}/1/control", "(share "
+                f"{server.namespace}/test/1/1/state 0 (storage.state))")
+            return wait_for(lambda: [payload for payload in states.payloads()
+                if "storage.state" in payload][-1:] ==
+                    [f"(add storage.state {expected})"], 0.3)
+        return wait_for(is_expected, 10)
+
+    assert state("stopped"), server.output(recorder)
+    for limit, expected in ((STORAGE_FREE, "storing"), ("99", "stopped")):
+        server.publish(
+            f"{source}/1/control", f"(update storage_free {limit})")
+        assert state(expected), server.output(recorder)
 
 def test_a_receiver_that_stops_for_1_s_gets_4096_records(server):
     """Mosquitto drops messages for a slow receiver after about 1,000 of

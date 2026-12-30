@@ -13,7 +13,7 @@ source:
 related: [design_overview, service, actor, registrar, lease, connection,
   dashboard]
 version: "0.6"
-last_updated: 2026-09-28
+last_updated: 2026-12-30
 ---
 
 # Share (Eventual Consistency)
@@ -63,7 +63,7 @@ There is no `aiko_share` console script. `share.py` gives two built-in
 test commands (run the module directly):
 
 ```bash
-aiko_registrar                              # prerequisite, in another shell
+aiko_registrar run                            # prerequisite, in another shell
 cd src/aiko_services/main
 
 ./share.py sc_test                          # ServicesCache test

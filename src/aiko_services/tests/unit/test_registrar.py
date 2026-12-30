@@ -287,23 +287,21 @@ def test_the_services_cache_accepts_six_fields():
 
 # The command line ------------------------------------------------------- #
 
-def test_the_bare_command_still_runs_the_registrar(monkeypatch):
-    """"aiko_registrar" with no sub-command is what the ReadMe, four
-    documents and every ProcessManager definition file say to type"""
+def test_no_subcommand_does_not_run_the_registrar(monkeypatch):
+    """It shows the sub-commands, as each other command does"""
 
     from click.testing import CliRunner
 
     ran = []
     monkeypatch.setattr(registrar_module, "compose_instance",
         lambda *args, **kwargs: ran.append("composed"))
-    monkeypatch.setattr(aiko.process, "run", lambda *args, **kwargs: None)
 
     result = CliRunner().invoke(registrar_module.main, [])
 
-    assert result.exit_code == 0, result.output
-    assert ran == ["composed"]
+    assert ran == []
+    assert "Usage:" in result.output and "run" in result.output
 
-def test_the_run_subcommand_does_the_same(monkeypatch):
+def test_the_run_subcommand_runs_the_registrar(monkeypatch):
     from click.testing import CliRunner
 
     ran = []

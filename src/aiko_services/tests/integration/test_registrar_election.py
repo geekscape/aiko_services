@@ -102,7 +102,7 @@ def registrars(namespace):
             AIKO_MQTT_HOST=HOST, AIKO_MQTT_PORT=str(PORT),
             PYTHONPATH=os.pathsep.join(filter(None, [str(SOURCE), os.environ.get("PYTHONPATH")])))
         process = subprocess.Popen(
-            [sys.executable, "-c", "from aiko_services.main.registrar import main; main()"],
+            [sys.executable, "-c", "from aiko_services.main.registrar import main; main()", "run"],
             env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         started.append(process)
         return process

@@ -35,7 +35,7 @@ tools at a different broker and namespace without touching any code:
 export AIKO_NAMESPACE=test
 export AIKO_MQTT_HOST=broker.example.com
 export AIKO_MQTT_PORT=1883
-aiko_registrar    # every topic now starts with "test/"
+aiko_registrar run  # every topic now starts with "test/"
 ```
 
 ## For application developers

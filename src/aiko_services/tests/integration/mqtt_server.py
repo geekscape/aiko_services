@@ -54,7 +54,8 @@ __all__ = [
     "Collector", "MqttServer", "REGISTRAR", "requires_mosquitto", "wait_for"
 ]
 
-REGISTRAR = ("-c", "from aiko_services.main.registrar import main; main()")
+REGISTRAR = (
+    "-c", "from aiko_services.main.registrar import main; main()", "run")
 
 _HOST = "127.0.0.1"
 _MOSQUITTO_PATHS = ["/opt/homebrew/sbin", "/usr/local/sbin", "/usr/sbin"]

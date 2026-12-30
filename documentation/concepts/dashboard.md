@@ -47,7 +47,7 @@ is up and what each Service's state is. You also want to change a
 variable or a log level without a restart:
 
 ```bash
-aiko_registrar &          # if not already running
+aiko_registrar run &          # if not already running
 aiko_dashboard            # full-screen TUI appears
 # select a Service, press Enter on a variable to update it,
 # press "L" to tail its log, press "x" to exit

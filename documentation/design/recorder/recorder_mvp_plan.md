@@ -94,6 +94,8 @@ Not in this MVP:
 | D36 | In the MVP, the Recorder and its clients share one sender and one reader of replies. The name of the reply topic is `topic_response` (2026-12-30) | T3.5. The other Services change after the MVP (section 9, item 26) |
 | D37 | The files of the Recorder have no directories for date and time. A date hierarchy is for StoreForward (2026-12-30) | Section 4.2, "Store", and section 4.8, "One store for the Recorder and StoreForward" |
 | D38 | After the MVP, old records are removed automatically. A maximum size always applies. An expiry period, for example two weeks, applies only if a person sets it. This changes D6, and answers Q21 (2026-12-30) | Section 4.12, "Update, redact and roll-ups", and section 9, item 28 |
+| D39 | No command has a default sub-command. `aiko_recorder run` and `aiko_registrar run` start the Services. This changes "What operates today continues" in section 4.16 (2026-12-30) | Section 4.16. A definition file of a ProcessManager needs `aiko_registrar run` |
+| D40 | `ECProducer` and `ECConsumer` permit a `.` in a key, as `%2E` in the item name. This is not a third level (2026-12-30) | `ec_item_name()` in `main/share.py`. Section 9, item 19 stays as it is |
 
 ## 3. What the source does today
 
@@ -1352,7 +1354,7 @@ runs the Recorder. It becomes a command with sub-commands, as
 
 | Sub-command | Function | When |
 |---|---|---|
-| `run [TOPIC_PATH_FILTER]` | Run the Recorder. The default | MVP |
+| `run [TOPIC_PATH_FILTER]` | Run the Recorder | MVP |
 | `exit` | Stop the Recorder. `respawn.sh` starts it again | MVP |
 | `list [SOURCE ...]` | List the sources: kind, number of records, first and last time | MVP |
 | `read [SOURCE ...]` | Show records, as `tail` and `tail -f` do | MVP |
@@ -1382,10 +1384,8 @@ runs the Recorder. It becomes a command with sub-commands, as
   writes.
 - *`list` and `read` are different.* In the other commands, `list` shows the
   entries that exist. Here these are the sources. `read` shows what is in them.
-- *What operates today continues.* `aiko_recorder`, `aiko_recorder -l 2 -r 2`
-  and `aiko_recorder TOPIC_PATH_FILTER` still run the Recorder. An option
-  first, or an argument with a `/`, goes to `run`. Each other unknown word is
-  an error, so that a wrong sub-command does not start a Recorder.
+- *No default (D39).* With no sub-command, the command shows its help. An
+  unknown word is an error.
 - *`exit`* is a new function of the `Recorder` Interface, and is on the allow
   list. It replaces `stop`, which a client can send today and which is then
   refused. Thus this gives a client no new power.
