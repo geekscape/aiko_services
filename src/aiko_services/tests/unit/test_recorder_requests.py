@@ -278,3 +278,44 @@ def test_refused_requests_have_a_limited_rate_of_warnings(
         ask(actor, "list", f"kind_{index}", ["*"])
     assert len(warnings) == 1
     assert len(actor._reports) < 5
+
+# T3.7: the form of a reply ------------------------------------------------ #
+
+TEXTS = ["ends with a colon:", ":", "8:text", 'say "x"', "'x'", '"', "", " ",
+    "one\ntwo\n", "\r\n", "(a (b) c", ")", "a\tb", "a: b", "\u00a0", "é 日本 🙂",
+    "[redacted]", "\\n", "\u2028", "0:", '""', "a\x00b"]
+
+def test_difficult_text_in_a_reply(start, ask):
+    actor = start()
+    deliver(actor, A, *TEXTS)
+
+    payloads, response = ask(actor, "read", "log", ["*"], "*", "*")
+
+    assert texts(response) == TEXTS
+    assert all(len(item) == 4 for item in response.items)
+    assert len(payloads) == 2
+
+def test_64_records_in_each_message(start, ask):
+    actor = start()
+    deliver(actor, A, *map(str, range(130)))
+
+    payloads, response = ask(actor, "read", "log", ["*"], "*", "*")
+
+    assert payloads[0] == "(item_count 3)"
+    assert [len(parse(payload)[1]) for payload in payloads[1:]] == [64, 64, 2]
+    assert texts(response) == [str(number) for number in range(130)]
+
+def test_one_large_record_is_one_message(start, ask):
+    actor = start()
+    large = "x" * 100_000
+    deliver(actor, A, "one", large, "two", "y" * 40_000, "z" * 40_000)
+
+    payloads, response = ask(actor, "read", "log", ["*"], "*", "*")
+
+    assert payloads[0] == "(item_count 4)"
+    counts = [len(parse(payload)[1]) for payload in payloads[1:]]
+    assert counts == [1, 1, 2, 1]
+    assert all(len(payload) <= 65_536 for payload, count in
+               zip(payloads[1:], counts) if count > 1)
+    assert texts(response) ==  \
+        ["one", large, "two", "y" * 40_000, "z" * 40_000]
