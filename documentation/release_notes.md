@@ -369,12 +369,6 @@ sections are.
 
 The wire protocol is unchanged, except the StoreForward answer (the
 first item below).  For Python code:
-* **The *aiko_registrar* command needs the sub-command *run***.  With no
-  sub-command, it shows its help and does not start the Registrar.
-  *aiko_recorder* is the same.  Change *"true aiko_registrar"* to *"true
-  aiko_registrar run"* in each ProcessManager definition file, script and
-  *systemd* unit **before** you update a host
-
 * **Breaking (StoreForward HTTP):** the answer of the server Actor is
   now *okay*, not *ok*, and *acknowledge()* accepts only *okay*.  The
   MQTT transport uses the same word.  Upgrade the two ends of a link

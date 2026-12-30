@@ -28,7 +28,7 @@
 # and   STORAGE_URL  defaults to "file:~/.aiko_services/recorder/<namespace>/"
 #
 #   mosquitto_sub -t '#' -v        # watch everything, in another terminal
-#   aiko_registrar run &
+#   aiko_registrar &
 #   aiko_recorder run &
 #   aiko_dashboard                 # select the Recorder, then press S
 #

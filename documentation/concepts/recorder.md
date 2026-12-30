@@ -35,7 +35,7 @@ in its [shared state](share.md), for example on the
 before it stopped, without a connection to each process:
 
 ```bash
-aiko_registrar run &
+aiko_registrar &
 aiko_recorder run &
 ```
 

@@ -37,13 +37,12 @@ fi
 
 process_start() {
   PROCESS_PATH=$1
-  PROCESS_ARGUMENTS=$2
   PROCESS_NAME=`basename $PROCESS_PATH`
 
   PID=`pgrep $PGREP_ARGUMENT $PROCESS_NAME`
   if [ $? -ne 0 ]; then
 	  echo "Starting: $PROCESS_PATH"
-    $PROCESS_PATH $PROCESS_ARGUMENTS >/dev/null 2>&1 &
+    $PROCESS_PATH >/dev/null 2>&1 &
   else
     echo "Already started: $PROCESS_PATH"
   fi
@@ -55,7 +54,7 @@ else
   echo "Won't start remote $MOSQUITTO_COMMAND"
 fi
 
-process_start aiko_registrar run
+process_start aiko_registrar
 
 sleep 2
 aiko_dashboard

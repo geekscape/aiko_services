@@ -71,7 +71,7 @@ value move through `primary_search`, `secondary` and `primary` in the
 by an environment variable:
 
 ```bash
-AIKO_LOG_LEVEL_STATE=DEBUG aiko_registrar run
+AIKO_LOG_LEVEL_STATE=DEBUG aiko_registrar
 ```
 
 ### Public API

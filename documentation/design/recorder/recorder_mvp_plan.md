@@ -94,7 +94,7 @@ Not in this MVP:
 | D36 | In the MVP, the Recorder and its clients share one sender and one reader of replies. The name of the reply topic is `topic_response` (2026-12-30) | T3.5. The other Services change after the MVP (section 9, item 26) |
 | D37 | The files of the Recorder have no directories for date and time. A date hierarchy is for StoreForward (2026-12-30) | Section 4.2, "Store", and section 4.8, "One store for the Recorder and StoreForward" |
 | D38 | After the MVP, old records are removed automatically. A maximum size always applies. An expiry period, for example two weeks, applies only if a person sets it. This changes D6, and answers Q21 (2026-12-30) | Section 4.12, "Update, redact and roll-ups", and section 9, item 28 |
-| D39 | No command has a default sub-command. `aiko_recorder run` and `aiko_registrar run` start the Services. This changes "What operates today continues" in section 4.16 (2026-12-30) | Section 4.16. A definition file of a ProcessManager needs `aiko_registrar run` |
+| D39 | `aiko_recorder` has no default sub-command: `aiko_recorder run` starts it. This changes "What operates today continues" in section 4.16. `aiko_registrar` does not change: `run` stays optional and the default (2026-12-30) | Section 4.16. No release has `aiko_recorder`. Each release has `aiko_registrar`, so a change there needs a plan (section 9, item 29) |
 | D40 | `ECProducer` and `ECConsumer` permit a `.` in a key, as `%2E` in the item name. This is not a third level (2026-12-30) | `ec_item_name()` in `main/share.py`. Section 9, item 19 stays as it is |
 
 ## 3. What the source does today
@@ -2025,6 +2025,10 @@ are:
     applies, and an optional expiry period. Section 4.12 has the decision and a
     proposal. *This starts immediately after item 25, and before E11.*
     Tests of an abrupt stop during a removal are part of it
+29. The default sub-command of `aiko_registrar` (D39). To remove it breaks
+    hosts, scripts and ProcessManager definition files that operate today. It
+    needs its own plan and schedule, with a period in which the short form still
+    operates and shows that it is deprecated
 
 Items 19 to 22 are from the review of E0. Each one is separate work with its
 own pull request, and in a different session.

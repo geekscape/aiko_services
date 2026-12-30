@@ -142,7 +142,7 @@ ever. A session on a desktop:
 
 ```bash
 export AIKO_MQTT_HOST=localhost
-aiko_registrar run &
+aiko_registrar &
 aiko_display -n oledit run -o png --png /tmp/oled.png --title Aiko_v0.8 &
 # Display Actor oledit: aiko/nomad/92920/1/in
 mosquitto_pub -t aiko/nomad/92920/1/in -m "(text 0 0 hello)"

@@ -16,7 +16,7 @@
 # definition, as JSON ...
 #
 #   process:{"enabled": true, "command": "aiko_registrar run"}
-#   process:{"enabled": false, "command": "aiko_recorder",
+#   process:{"enabled": false, "command": "aiko_recorder run",
 #            "cwd": "/home/claude"}
 #
 # Its "lifecycle_manager_url" names the ProcessManager that runs it, which

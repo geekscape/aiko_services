@@ -108,7 +108,7 @@ by appeal to the principles and cite the P-number.
 
     source venv/bin/activate
     aiko_pipeline create <definition>.json -s 1    # run a Pipeline (single process)
-    mosquitto & aiko_registrar run &                   # only when going distributed
+    mosquitto & aiko_registrar &                   # only when going distributed
     aiko_dashboard                                 # observe everything (P6)
 ```
 
@@ -156,7 +156,7 @@ aiko_pipeline create src/aiko_services/examples/pipeline/pipeline_example.json \
 
 ```bash
 mosquitto &
-aiko_registrar run &
+aiko_registrar &
 python -m aiko_services.examples.aloha_honua.aloha_honua &
 aiko_dashboard        # you should SEE your Actor — that is P6 working
 ```

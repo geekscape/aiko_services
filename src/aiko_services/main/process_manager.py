@@ -29,7 +29,7 @@
 #
 #   [
 #     "true  mosquitto -c 0_mosquitto.conf",
-#     "true  aiko_registrar run",
+#     "true  aiko_registrar",
 #     "false aiko_recorder run"
 #   ]
 #

@@ -6,7 +6,7 @@
 #
 # Usage
 # ~~~~~
-# aiko_registrar run [--primary]
+# registrar [--primary]
 #
 #   TODO: --primary: Force take over of the primary registrar role
 #
@@ -503,19 +503,25 @@ class RegistrarImpl(Registrar):
 
 # --------------------------------------------------------------------------- #
 
-@click.group()
+@click.group(invoke_without_command=True)
+@click.pass_context
 
-def main():
+def main(context):
     """Maintain active and historical Service Lists
 
     \b
     export AIKO_DISCOVERY_TIMEOUT=5.0  # seconds for remote WAN hosts (optional)
     """
 
+# "aiko_registrar" with no sub-command runs the Registrar (convenient)
+
+    if context.invoked_subcommand is None:
+        context.invoke(run_command)
+
 @main.command(name="run")
 
 def run_command():
-    """Run Registrar"""
+    """Run Registrar (default sub-command)"""
 
     tags = ["ec=true"]  # TODO: Add ECProducer tag before add to Registrar
     init_args = service_args(

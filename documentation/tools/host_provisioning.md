@@ -298,7 +298,7 @@ must keep running wraps its command in `scripts/respawn.sh`:
 
 ```json
 "command": ["/home/<account>/aiko_services/scripts/respawn.sh", "10",
-            "/home/<account>/venvs/venv_3.13/bin/aiko_registrar", "run"]
+            "/home/<account>/venvs/venv_3.13/bin/aiko_registrar"]
 ```
 
 `respawn.sh` starts the command again 10 s after it exits. It sends
