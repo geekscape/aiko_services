@@ -17,7 +17,7 @@ Services that a person selects. The MVP is eleven Epics, E0 to E10, done in the
 order of their numbers, with a review after each one. After the MVP come E11,
 which gives each Service its own log, and E12, which adds SQLite and memory
 Implementations of `Storage`. Section 5, "Epics and tasks", has a table of
-all the Epics. Section 7, "Open questions", has one question. Section 11,
+all the Epics. Section 7, "Open questions", has no question now. Section 11,
 "Execution guide", is for the model that does an Epic.
 
 ## 1. Goals and acceptance
@@ -61,13 +61,13 @@ Not in this MVP:
 | D3 | A merged log is in order of arrival at the Recorder, on the Recorder's clock | Design UTC log records at the source as soon as possible, and keep the arrival order |
 | D4 | A log query matches the exact topic path: one run of a process. A terminated Service is selected from the History pane | Design how a restarted Service is recognized: a different process id, the same persona (deferred amendment DA-2) |
 | D5 | Each request has the kind of record as an argument (D34). For the kind `history`, another Service stores and restores its own records. For the kind `log`, the Recorder listens to topics (section 4.1, "Recorder functions") | More kinds of history, each with its own source, and the kinds in section 4.5, "Record kinds after the MVP" |
-| D6 | All record kinds have CRUD, where Read is List. Storage is permanent, and nothing expires. Tests can use a store that is not permanent, and a roll-up can always replace old records with a summary (section 4.12, "Update, redact and roll-ups") | The MVP has all four for `log` and `history` (D18). Then summaries for each new kind |
+| D6 | All record kinds have CRUD, where Read is List. Storage is permanent, and in the MVP nothing expires. After the MVP, only the limits of D38 remove records automatically (changed 2026-12-30). Tests can use a store that is not permanent, and a roll-up can always replace old records with a summary (section 4.12, "Update, redact and roll-ups") | The MVP has all four for `log` and `history` (D18). Then summaries for each new kind |
 | D7 | One storage mechanism. `Storage` becomes the store of StoreForward, and starts with `StorageFileImpl`. `file:` is the first scheme that operates for both. `otlp://` becomes a Forward scheme (2026-12-29) | After the MVP. E2 starts with File, and includes the four properties in section 4.8, "One store for the Recorder and StoreForward" |
 | D8 | An incompatible change to an Interface or protocol, in syntax or semantics, increases its version. `registrar` changes from 2 to 3 (2026-12-29, section 4.9, "Protocol versions") | The rule becomes part of the Constitution |
 | D9 | If no Service is marked, the Log page shows the highlighted Service, as today (2026-12-29, section 4.4, "Dashboard log") | |
 | D10 | `system_start.sh` and `system_stop.sh` do not change. They are the simplest example of Aiko Services. The ProcessManager, which `systemd` or `launchd` starts, operates the full system, and its definition gets the Recorder (2026-12-29, section 4.11, "Operation with the ProcessManager") | |
 | D11 | The defaults in section 6, "Default settings", are accepted. The limit of 10% free space stops storage in the MVP (D18), and starts a roll-up later (2026-12-29) | Review them after the Raspberry Pi measurements, T3.12 and T8.4 |
-| D12 | `record_stop` stops recording, and does not erase stored records, because storage is permanent (D6, 2026-12-29) | |
+| D12 | `record_stop` stops recording, and does not erase stored records, because storage is permanent (D6, 2026-12-29) | After the MVP, the limits of D38 apply to these records too |
 | D13 | The File defects are corrected in `StorageFileImpl` first. The contract tests then hold the correct behavior for all Implementations (2026-12-29) | After the MVP, in E12 (T12.3) |
 | D14 | A module `_LOGGER` stays a logger of the process. There is no context variable to find its Service (2026-12-29) | After E11 is done, examine which records are still on the topic of the process (T11.8) |
 | D15 | In the MVP, readers accept the old and the new form of a log record, from its first field (2026-12-29) | After the MVP, log records and the stored form of each `Storage` Implementation get a version (T11.7, T12.2) |
@@ -90,9 +90,10 @@ Not in this MVP:
 | D32 | A `redact` mark has one number. A request with many numbers adds one mark for each (2026-12-30) | E6 |
 | D33 | The defect of `tracked_paths` in `Storage`, which HyperSpace also has, is corrected immediately after the MVP (2026-12-30) | Section 9, item 25 |
 | D34 | The Recorder has five functions, `store`, `restore`, `list`, `update` and `redact`, and not one function `record` with a sub-command. This agrees with each other Interface, and FunctionGate can allow or deny each one (2026-12-30) | Section 4.1, "Recorder functions". D35 changes two of the names |
-| D35 | The five functions are `add`, `read`, `list`, `update` and `redact`. `add` replaces `store`, and `read` replaces `restore`. In Aiko Services, `add` puts an item in a container, and `create` makes the container. There is no `destroy`: storage is permanent (D6), `record_stop` ends a recording, and a history does not end (2026-12-30) | Section 4.1, "Recorder functions". E3 makes `read` and `list`, E5 `add`, and E6 `update` and `redact`. `RecordStore.list()` becomes `read()` in E3 |
+| D35 | The five functions are `add`, `read`, `list`, `update` and `redact`. `add` replaces `store`, and `read` replaces `restore`. In Aiko Services, `add` puts an item in a container, and `create` makes the container. There is no `destroy`: `record_stop` ends a recording, and a history does not end (2026-12-30) | Section 4.1, "Recorder functions". E3 makes `read` and `list`, E5 `add`, and E6 `update` and `redact`. `RecordStore.list()` becomes `read()` in E3 |
 | D36 | In the MVP, the Recorder and its clients share one sender and one reader of replies. The name of the reply topic is `topic_response` (2026-12-30) | T3.5. The other Services change after the MVP (section 9, item 26) |
 | D37 | The files of the Recorder have no directories for date and time. A date hierarchy is for StoreForward (2026-12-30) | Section 4.2, "Store", and section 4.8, "One store for the Recorder and StoreForward" |
+| D38 | After the MVP, old records are removed automatically. A maximum size always applies. An expiry period, for example two weeks, applies only if a person sets it. This changes D6, and answers Q21 (2026-12-30) | Section 4.12, "Update, redact and roll-ups", and section 9, item 28 |
 
 ## 3. What the source does today
 
@@ -306,8 +307,8 @@ allow list (P12). `update` and `redact` are on it only with `--allow_change`.
 - In a prototype on the development Mac, 200,000 records used 33 MB in an
   earlier form. With the form of D24, a usual log record has 149 bytes.
   Section 10.5, "Two ways to keep records in files", has the times.
-- Storage is permanent. No record goes away because of its age or the number
-  of records.
+- Storage is permanent. In the MVP, no record goes away because of its age or
+  the number of records. After the MVP, the limits of D38 apply (section 4.12).
 - Writes are collected, then written and flushed to the disk each
   `write_period`, which is a Parameter: 1 s by default, from 0.1 to 60. If the
   process is killed or the power fails, at most the log records of about one
@@ -637,10 +638,10 @@ capture, filter, query, store and retrieve these kinds:
 The MVP does two things for this. The store has one record form for all
 kinds. A record does not need a topic, because its source is a name.
 
-*Retention for each kind.* D6 makes storage permanent. `s_03` (REQ-14) gives
-the history of metrics a bound, with the oldest values removed first. Both
-rules cannot be true for metrics in one store. The session for metrics (D16)
-must bring this to the project lead, who decides which document changes.
+*Retention for each kind.* `s_03` (REQ-14) gives the history of metrics a bound,
+with the oldest values removed first. The limits of D38 are for each kind, and
+also remove the oldest records first, so the two agree. The session for metrics
+(D16) selects the values for metrics.
 
 These points need a design before the Recorder keeps messages of any type:
 private data in the payload, binary payloads, the message rate, and a
@@ -1090,9 +1091,31 @@ the work begins.
   quiet one. For File, it replaces only closed files.
 - *Companions.* `roll_up` can get two companions. `downsample` keeps some of
   the records, for example one for each minute, and is useful for metrics.
-  `prune` removes records and keeps no summary. Because storage is permanent
-  (D6), `prune` operates only when a person asks for it, and never
-  automatically.
+  `prune` removes records and keeps no summary. It operates when a person asks
+  for it, and for the limits below.
+
+*Limits (D38, after the MVP).* Logs, metrics and traces must not fill a file
+system. The MVP stops storage at `storage_free`, and the cost is that new
+records are not stored. At 10 log records each second, the store grows about 130 MB each
+day, or 1.8 GB in two weeks. The decision is:
+
+- A maximum size of the store always applies. An expiry period applies only if
+  a person sets it.
+
+These points are a proposal, and need a review before the work begins:
+
+- Only complete, closed files are removed, the oldest first. The active file
+  stays. This is a second exception to rule 2 of section 4.15.
+- Each kind has its own limits, so that many logs do not remove the history of
+  the Registrar.
+- A mark records each removal. A reader and `doctor` then do not report the
+  absent records as damage.
+- An incorrect clock must not remove records. The expiry period uses arrival
+  times, so it waits after a jump of the clock. The maximum size uses no time.
+- A file that StoreForward did not send yet needs a rule (section 4.8).
+- `storage_free` stays as the last protection, because other programs can also
+  fill the file system.
+- The default of the maximum size is not decided.
 
 ### 4.13 Shared variables
 
@@ -1872,7 +1895,7 @@ stays. Measured with a prototype on 2026-12-29, in milliseconds:
 |---|---|---|
 | `restore_count`, `restore_duration` | 256 records, `*` | More than a Dashboard asks for (32), and a short burst at start |
 | `log_count`, `log_duration` | 256 records, `*` | Several screens |
-| Stored records, all kinds | Permanent | D6. At 10 log records each second, about 130 MB each day, from the record form in section 4.2, "Store" |
+| Stored records, all kinds | Permanent in the MVP | D6, D38. At 10 log records each second, about 130 MB each day, from the record form in section 4.2, "Store" |
 | `storage_free` | 10% | Storage stops before the file system is full |
 | `reply_limit` | 4,096 records | The size of the Registrar's history in memory |
 | `write_period` | 1 s | A small loss after an abrupt stop, with one flush each period. T3.12 measures it on an SD card |
@@ -1887,28 +1910,8 @@ Dashboard they are keys on the Log page.
 
 ## 7. Open questions
 
-The project lead answered Q1 to Q20 on 2026-12-29 (section 2). A new question
-goes here.
-
-**Q21. Can a size limit and an expiry period remove old records
-automatically, after the MVP?** The project lead asked on 2026-12-30 for a limit
-for logs, metrics and traces, so that they do not fill a file system. This would
-change D6, which says that nothing expires. It would also change section 4.12,
-which says that `prune` never operates automatically. Until the answer, D6
-applies.
-
-The MVP does not fill the disk. It stops storage at `storage_free`, and the cost
-is that new records are not stored. At 10 log records each second, the store
-grows about 130 MB each day, or 1.8 GB in two weeks. The proposal is:
-
-- A maximum size of the store, which always applies. An expiry period, for
-  example two weeks, which is optional and has no default.
-- Only complete, closed files are removed, the oldest first.
-- Each kind has its own limits, so that many logs do not remove the history of
-  the Registrar.
-- A mark records each removal, so that `doctor` does not report it as damage.
-- A rule for the files that StoreForward did not send yet (section 4.8).
-- The work starts immediately after item 25 of section 9, and before E11.
+None. The project lead answered Q1 to Q20 on 2026-12-29, and Q21, about the
+removal of old records, on 2026-12-30 (D38). A new question goes here.
 
 ## 8. Risks
 
@@ -1918,7 +1921,7 @@ grows about 130 MB each day, or 1.8 GB in two weeks. The proposal is:
 | A host starts with an incorrect clock, so UTC times are wrong | Order never depends on them. Recorded as evidence for a Time Source |
 | The Recorder's own errors create more log records | A limited report rate, and a test |
 | A client asks for too much | The Recorder's own maximum, and checked arguments |
-| The file system becomes low on space, and storage stops | The Recorder reports it, and publishes the number of records that it did not store. At about 130 MB each day, 10 GB is about 75 days. Roll-ups come after the MVP, and `redact` makes no space |
+| The file system becomes low on space, and storage stops | The Recorder reports it, and publishes the number of records that it did not store. At about 130 MB each day, 10 GB is about 75 days. The limits of D38 and roll-ups come after the MVP, and `redact` makes no space |
 | A Raspberry Pi with no clock battery starts with an old time, which then jumps | The order of records is the order in the file, and never the time. `DURATION` can give too few or too many records until the clock is correct, so `COUNT` is the limit to trust |
 | The MQTT server drops messages for a slow receiver, with no error to the client | Many records in each message, a count in each reply, and a deadline. The client shows the part that arrived |
 | E4 changes the election of the Registrar, which each Service depends on | The design gets a review before the code. Integration tests use a real MQTT server. Fable 5.2 reviews the design, and Opus 5.6 writes the code (D19) |
@@ -1927,8 +1930,9 @@ grows about 130 MB each day, or 1.8 GB in two weeks. The proposal is:
 
 ## 9. Follow-up work, not in this MVP
 
-Two items start immediately after the MVP. The first is the repair of `Storage`
-and HyperSpace, item 25 (D33). It is small. The second is urgent and important:
+Three items start immediately after the MVP. The first is the repair of `Storage`
+and HyperSpace, item 25 (D33). It is small. The second is the limits of the
+store, item 28 (D38). The third is urgent and important:
 **E11, a log for each Service** (section 4.7). E12 is next. The other items
 are:
 
@@ -2017,6 +2021,10 @@ are:
     needs `recorder:3.2` accepts `3.5`, and refuses `3.1` and `4.0`. It changes
     `ServiceFilter`, which compares the complete text today, and thus each
     Service
+28. The limits of the store (D38): a maximum size for each kind, which always
+    applies, and an optional expiry period. Section 4.12 has the decision and a
+    proposal. *This starts immediately after item 25, and before E11.*
+    Tests of an abrupt stop during a removal are part of it
 
 Items 19 to 22 are from the review of E0. Each one is separate work with its
 own pull request, and in a different session.
@@ -2051,7 +2059,7 @@ its design section. This section is the record.
 | `ServicesCache` | Each Service that uses discovery gets the correction of E4 | T4.1 |
 | StoreForward | The MVP changes no StoreForward source. E2 keeps four properties that it needs later, and a file closes at 8 MB, which is less than its limit of 64 MB. It follows one sequence for each kind (D20) | Section 4.8, T2.3 |
 | OpenTelemetry | Nothing in the MVP imports the SDK (REQ-24). Names and units follow `s_03`. `s_03` builds the OTelBridge on the Recorder, and this plan does not prevent that | Sections 4.8 and 4.10 |
-| Metrics | A small module for now (D16). REQ-14 and D6 do not agree on retention for metrics | Section 4.5 |
+| Metrics | A small module for now (D16). REQ-14 and D6 did not agree on retention for metrics. D38 corrects this | Section 4.5 |
 | ProcessManager | One option, so that it waits for the MQTT server. `respawn.sh` for each entry (D17) | Section 4.11 |
 | Dashboard | It is not a Service today, which P6 says it is. Its Parameters are keys, and not shared variables | Section 9, item 14 |
 | `s_02` | Its Recorder entry uses the name `record` for a different function | T0.3 |
@@ -2067,7 +2075,7 @@ its design section. This section is the record.
 | P5 | Discovery by protocol in all three directions. The source of a history is a protocol name | A history for each Service waits for DA-2 |
 | P6 | The Recorder is an Actor, and is discovered and observed as other Services are | The Dashboard is not a Service today |
 | P7 | `RecorderImpl` has a `Storage`. Implementations are pluggable. The Recorder Interface gets six functions, each with one purpose (D34) | `Storage` has 10 functions. The number in P7 is a guide (D26) |
-| P9 | Each buffer has a bound and a policy: ring buffers, the LRU cache, replies, open files, keys, history that waits, and disk space | Mailboxes have no bound today. Storage is permanent, so disk use has a limit but no removal |
+| P9 | Each buffer has a bound and a policy: ring buffers, the LRU cache, replies, open files, keys, history that waits, and disk space | Mailboxes have no bound today. In the MVP, disk use has a limit but no removal. D38 adds the removal |
 | P10 | One set of functions for all kinds, one record form, one storage mechanism, and the functions of `utc_iso8601.py` again | None. `Storage` does not change (D26) |
 | P12 | Each function is on the allow list by its name, and `update` and `redact` only with `--allow_change` (D34). Names from the bus are checked. No data from the bus is evaluated | Each client on the bus can store and read history, as it can read the live log. The answer is CP-C |
 | P13 | Records stay at their site. Live logs across a link use the recorded exception. StoreForward moves records later | After the MVP |

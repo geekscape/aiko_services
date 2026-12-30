@@ -251,7 +251,7 @@ Services, for example the Registrar. The functions `add`, `read`, `list`,
 | R2 | A damaged record is never returned as correct. A reader sees where records are absent | E2 |
 | R3 | An abrupt stop loses at most the log records of about one `write_period` that were not confirmed | E3 |
 | R4 | Records are in the order of arrival at the Recorder. No clock changes the order | E2 |
-| R5 | Storage is permanent. No record goes away because of its age or the number of records | E2 |
+| R5 | Storage is permanent. In the MVP, no record goes away because of its age or the number of records. After the MVP, a maximum size and an optional expiry period remove the oldest records (D38) | E2 |
 | R6 | When free disk space is low, storage stops, the Recorder reports it, and recording in memory continues | E3 |
 | R7 | With no store, or with a disk fault, the Recorder operates as `recorder:0` does | E3 |
 | R8 | A client can repeat an `add` request. For the newest 4,096 keys of each history, and for each redacted key, that has no effect. The Recorder loads these keys at its start | E5 |
