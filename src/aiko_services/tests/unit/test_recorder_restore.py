@@ -630,3 +630,89 @@ def test_the_state_is_published_only_when_it_changes(start):
     actor.ec_producer.updates.clear()
     actor._publish_timer()
     assert actor.ec_producer.updates == []
+
+# T3.8: end marks ---------------------------------------------------------- #
+
+def lines(actor, *sources):
+    return [(record.source, record.flag or record.payload)
+            for record in actor._store.read("log", list(sources) or None)]
+
+def test_an_absent_makes_an_ended_mark(start):
+    """In each source of the process, and in no other one"""
+
+    second = "aikotest/host/1/1/log"
+    other = "aikotest/host/11/0/log"
+    actor = start()
+    for topic in (A, second, B, other):
+        deliver(actor, topic, "text")
+
+    deliver(actor, "aikotest/host/1/0/state", "(absent)")
+
+    assert lines(actor, A, second) == [
+        (A, "text"), (second, "text"), (A, "ended"), (second, "ended")]
+    assert lines(actor, B, other) == [(B, "text"), (other, "text")]
+    assert actor.get_records(A) == ["text"]          # a mark is no record
+    assert actor.share["metrics"]["records"] == 4
+
+def test_two_processes_with_one_topic_path(start):
+    """A host uses a process id again.  Each run has one end mark"""
+
+    actor = start()
+    for text in ("one", "two"):
+        deliver(actor, A, text)
+        deliver(actor, "aikotest/host/1/0/state", "(absent)", "(absent)")
+    expected = [(A, "one"), (A, "ended"), (A, "two"), (A, "ended")]
+    assert lines(actor) == expected
+    actor.close_store()
+
+    actor = start()                                  # also after a start
+    deliver(actor, "aikotest/host/1/0/state", "(absent)")
+    assert lines(actor) == expected
+
+@pytest.mark.parametrize("topic, payload", [
+    ("aikotest/host/3/0/state", "(absent)"),         # it has no record
+    ("aikotest/host/2/0/state", "(absent)"),         # it is not recorded now
+    ("aikotest/host/1/1/state", "(absent)"),         # one Service
+    ("aikotest/host/1/0/state", "(update a b)"),
+    ("aikotest/host/1/0/log", "(absent)")])
+def test_an_absent_of_a_topic_that_is_not_recorded(start, topic, payload):
+    actor = start()
+    deliver(actor, A, "text")
+    deliver(actor, B, "text")
+    actor.record_start("aikotest/host/1/0/log")
+    actor.record_stop(LOGS)
+
+    deliver(actor, topic, payload)
+
+    assert "ended" not in [flag for _, flag in lines(actor)]
+
+@pytest.mark.parametrize("state", ["stopped", "none"])
+def test_no_end_mark_when_nothing_is_stored(start, state):
+    actor = start(store=state != "none")
+    deliver(actor, A, "text")
+    if state == "stopped":
+        actor._ec_producer_change_handler("update", "storage_free", "99")
+    deliver(actor, "aikotest/host/1/0/state", "(absent)")
+    if state == "stopped":
+        assert lines(actor) == [(A, "text")]
+
+@pytest.mark.parametrize("topic_filter, expected", [
+    ("a/+/+/+/log", "a/+/+/0/state"), ("a/b/1/0/log", "a/b/1/0/state"),
+    ("a/#", "a/+/+/0/state"), ("#", "+/+/+/0/state"),
+    ("a/b/1/1/#", "a/b/1/0/state"), ("a/b/1/1/+", "a/b/1/0/state"),
+    ("a/b/1/1/log/#", "a/b/1/0/state"),
+    ("a/+/+/+/out", None), ("a/log", None), ("a/b/1/1/log/x", None)])
+def test_the_state_topics_of_a_filter(topic_filter, expected):
+    assert recorder_module._state_filter(topic_filter) == expected
+
+def test_the_state_topics_are_in_the_subscriptions(start):
+    """With no overlap: a message must arrive one time"""
+
+    actor = start()
+    assert sorted(actor._subscriptions) == ["aikotest/+/+/+/log",
+                                            "aikotest/+/+/0/state"]
+    actor.record_start("aikotest/#")
+    assert actor._subscriptions == ["aikotest/#"]
+    actor.record_stop("aikotest/#")
+    actor.record_stop(LOGS)
+    assert actor._subscriptions == []

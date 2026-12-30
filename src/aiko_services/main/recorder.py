@@ -421,7 +421,10 @@ class RecorderImpl(Recorder):
         are first: a message at that moment can arrive two times, but it is
         not lost"""
 
-        subscriptions = topic_filter_cover(self._filters)
+        states = [_state_filter(name) for name in self._filters]  \
+            if self._store else []             # they are for the end marks
+        subscriptions = topic_filter_cover(
+            [*self._filters, *(name for name in states if name)])
         for topic_filter in subscriptions:
             if topic_filter not in self._subscriptions:
                 self.add_message_handler(
@@ -436,6 +439,8 @@ class RecorderImpl(Recorder):
         """A subscription can have more topics than the filters.  Each
         payload arrives as bytes, and most of them are text"""
 
+        if topic.endswith("/0/state") and payload_in == b"(absent)":
+            self._process_ended(topic.removesuffix("0/state"))
         if not any(topic_filter_match(topic_filter, topic)
                    for topic_filter in self._filters):
             return
@@ -521,6 +526,21 @@ class RecorderImpl(Recorder):
                 self._report("source", str(error))
         if number is None:
             self._not_stored += 1
+
+    def _process_ended(self, topic_path_process):
+        """Mark the end in each source of this process, because a host uses a
+        process id again.  A source whose newest line is this mark gets no
+        second one"""
+
+        self._restore_timer()
+        if self._storage_state not in ("storing", "fault") or not self._store:
+            return
+        for source in self._store.list("log"):
+            if source.startswith(topic_path_process) and  \
+                any(topic_filter_match(topic_filter, source)
+                    for topic_filter in self._filters) and  \
+                self._store.read("log", [source], 1)[-1].flag != FLAG_ENDED:
+                self._store.add("log", source, None)
 
     def _write_timer(self):
         if not self._store or not self._restored:
@@ -700,6 +720,18 @@ class RecorderImpl(Recorder):
         return list(ring_buffer) if ring_buffer else []
 
 # --------------------------------------------------------------------------- #
+
+def _state_filter(topic_filter):
+    """The topics that show the end of each process whose log topics agree
+    with this filter, or None if it has no log topics"""
+
+    levels = topic_filter.split("/")
+    if levels[-1] == "#":
+        levels.pop()
+        levels += ["+"] * (5 - len(levels))
+    if len(levels) != 5 or levels[4] not in ("log", "+"):
+        return None
+    return "/".join([*levels[:3], "0/state"])
 
 def _limit(name, value, value_type, maximum):
     """A limit of a request, or None for "*" """
