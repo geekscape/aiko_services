@@ -96,7 +96,7 @@ Not in this MVP:
 | D38 | After the MVP, old records are removed automatically. A maximum size always applies. An expiry period, for example two weeks, applies only if a person sets it. This changes D6, and answers Q21 (2026-12-30) | Section 4.12, "Update, redact and roll-ups", and section 9, item 28 |
 | D39 | `aiko_recorder` has no default sub-command: `aiko_recorder run` starts it. This changes "What operates today continues" in section 4.16. `aiko_registrar` does not change: `run` stays optional and the default (2026-12-30) | Section 4.16. No release has `aiko_recorder`. Each release has `aiko_registrar`, so a change there needs a plan (section 9, item 29) |
 | D40 | `ECProducer` and `ECConsumer` permit a `.` in a key, as `%2E` in the item name. This is not a third level (2026-12-30) | `ec_item_name()` in `main/share.py`. Section 9, item 19 stays as it is |
-| D41 | `Storage` and HyperSpace get a safe posture, which only reads. `--safe` and `--unsafe` select it, as for `aiko_process run`. This is a security correction, and the first work after the MVP (2026-12-30) | Section 9, item 30 |
+| D41 | `Storage` and HyperSpace get a safe posture, which only reads. `--safe` and `--unsafe` select it, as for `aiko_process run`. `--safe` is the default immediately, with no period of deprecation. This is a security correction, and the first work after the MVP (2026-12-30) | Section 9, item 30 |
 
 ## 3. What the source does today
 
@@ -2080,11 +2080,33 @@ The correction belongs in `share.py`, so that each Service has it.
 - *HyperSpace still writes to its own `Storage`.* That is a call in the same
   process, and FunctionGate examines only messages from the MQTT server.
 - *Tests:* each way in above, in the two postures, with a private MQTT server.
-- *Decision that is open: the default.* `--safe` as the default is the aim. But
-  the two commands are in releases, and `aiko_hyperspace create`, `add`,
-  `update`, `remove` and `destroy` then stop until a person starts HyperSpace
-  with `--unsafe`. The project lead decides between a period of deprecation and an
-  immediate change for security.
+- *The default is `--safe`, immediately* (the project lead, 2026-12-30). There is
+  no period of deprecation, because the security problem is more important than
+  compatibility here. `aiko_hyperspace create`, `add`, `update`, `remove` and
+  `destroy` are thus refused until a person starts HyperSpace with `--unsafe`.
+  The release notes and the commit messages say so. A refused command tells the
+  person why, and names `--unsafe`. The documents that start HyperSpace or
+  `Storage` change in the same pull request.
+- *This is an exception for security.* Other changes to a command that is in a
+  release still need a period of deprecation (D39).
+
+**A general check of topics.** Each subscription of a Service goes through
+`add_message_handler()` of the Process, also one that does not use `ServiceImpl`.
+Thus it is the correct place for a second layer of protection:
+
+1. The source of a topic is correct. `ServiceImpl` does this today. `share.py` must
+   use the topic path of the Process for a Service that is not registered.
+2. `add_message_handler()` of the Process refuses a topic that is None, empty,
+   or has `None` as a level. It raises an error, because this is a defect in the
+   code. To ignore it hides the defect. `publish()` of the message layer
+   does the same check: today it accepts `None/out`.
+3. A test examines each topic that the Services of this repository subscribe
+   to.
+
+The check does not know who sent a message, or if a function is destructive.
+FunctionGate and the safe posture do that. A filter that a client gives, for
+example to `record_start`, gives a refusal and not an error that stops the
+handler.
 
 ## 10. Review of 2026-12-29
 
