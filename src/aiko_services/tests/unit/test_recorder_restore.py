@@ -435,3 +435,35 @@ def test_a_second_recorder_does_not_start(run, tmp_path):
     third.terminate()
     third.communicate(timeout=20)
     assert words(tmp_path / "store") == ["record", "abrupt", "record", "stop"]
+
+# T3.4: two times ---------------------------------------------------------- #
+
+def test_the_arrival_time_is_stored(start, host):
+    """It is from the clock of the Recorder, and not from the text"""
+
+    times = iter(f"2026-12-29T03:15:0{second}.000000+00:00"
+                 for second in range(9))
+    host.now = lambda: next(times)
+    actor = start()
+    deliver(actor, A, "2020-01-01T00:00:00.000000+00:00 INFO  CAMERA one")
+    deliver(actor, A, "a text with no time")
+    actor._write_timer()
+
+    records = actor._store.list("log")
+
+    assert [record.at for record in records] == [
+        "2026-12-29T03:15:00.000000+00:00", "2026-12-29T03:15:01.000000+00:00"]
+
+@pytest.mark.parametrize("text", [
+    "2026-12-28T17:35:22.897123+00:00 INFO  CAMERA one",  # from a new Service
+    "2026-12-29_04:35:22.897 INFO  CAMERA one",           # from an old one
+    "  2026-12-28T17:35:22+11:00  INFO", "no time"])
+def test_the_time_of_the_sender_stays_in_the_text(start, text):
+    actor = start()
+    deliver(actor, A, text)
+    assert [record.payload for record in actor._store.list("log")] == [text]
+    actor.close_store()
+
+    actor = start()
+    assert actor.get_records(A) == [text]
+    assert actor.share["lru_cache"][A] == text
