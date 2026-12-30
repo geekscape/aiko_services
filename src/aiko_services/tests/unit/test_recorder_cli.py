@@ -431,9 +431,13 @@ def test_no_command_uses_the_store_without_b(command, recorder, monkeypatch):
         recorder.found = True
     assert isinstance(command("read", "-b").result.exception, AssertionError)
 
-def test_follow_through_the_recorder(command, recorder):
-    """A live record that is also in the reply is shown one time"""
+def test_follow_through_the_recorder(command, recorder, monkeypatch):
+    """A live record that is also in the reply is shown one time.  With no
+    SOURCE, the command follows its own namespace, so that must be the one
+    of the test topics"""
 
+    monkeypatch.setattr(
+        recorder_cli, "get_namespace", lambda: A.split("/")[0])
     recorder.live = [(A, "text 199"), (B, "new 1"), (A, "new 2")]
     result = command("read", "-f", "--utc", "-n", 4)
     assert result.status == 0, result.result.output
