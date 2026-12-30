@@ -44,6 +44,7 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import site
 import socket
@@ -68,6 +69,7 @@ REGISTRAR = ("-c", "from aiko_services.main.registrar import main; main()")
 _HOST = "127.0.0.1"
 _MOSQUITTO_PATHS = ["/opt/homebrew/sbin", "/usr/local/sbin", "/usr/sbin"]
 _PORT_ATTEMPTS = 5
+_RUNNING = re.compile(rb"mosquitto version \S+ running")
 _SOURCE = Path(__file__).resolve().parents[3]    # the directory of the package
 _TIMEOUT = 10.0                                  # seconds
 
@@ -226,10 +228,11 @@ class MqttServer:
                 stderr=subprocess.STDOUT)
 
         # A connection test can reach another process that holds the port.
-        # Only the log shows that this server is the one that listens
+        # Only the log shows that this server is the one that listens.  Its
+        # first line can be "running mosquitto as user", which is too early
         def settled():
             return self._server.poll() is not None  \
-                or b" running" in log.read_bytes()
+                or _RUNNING.search(log.read_bytes())
 
         if not wait_for(settled) or self._server.poll() is not None:
             _stop_process(self._server)
