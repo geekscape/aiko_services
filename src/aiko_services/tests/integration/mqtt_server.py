@@ -2,9 +2,15 @@
 #
 # MqttServer is a context manager.  It runs "mosquitto" on a free port of
 # 127.0.0.1 (never 1883), with its configuration, log and data in a temporary
-# directory.  Each process that it starts gets the private server and a
-# unique namespace.  On exit, the processes, the server and the directory are
-# removed.  Each process is stopped only through its own Popen object.
+# directory.  Each process that it starts gets the private server, and that
+# directory as its home, so that a default pathname such as "~/.aiko_services"
+# is not that of the user.  On exit, the processes, the server and the
+# directory are removed.  Each process is stopped only through its own Popen
+# object.
+#
+# The namespace is the one of the test run.  With AIKO_NAMESPACE unset, the
+# processes have it unset too, and use the default "aiko".  This is safe,
+# because no other Service uses the private server.
 #
 # MqttServer
 #   host, port, namespace, directory
@@ -38,15 +44,17 @@
 import os
 from pathlib import Path
 import shutil
+import site
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import uuid
 
 import pytest
+
+from aiko_services.main.utilities import get_namespace
 
 mqtt = pytest.importorskip("paho.mqtt.client")
 
@@ -161,7 +169,7 @@ class MqttServer:
     host = _HOST
 
     def __init__(self):
-        self.namespace = f"aikotest_{uuid.uuid4().hex[:8]}"
+        self.namespace = get_namespace()
         self.directory = None
         self.port = None
         self._collectors = []
@@ -255,14 +263,18 @@ class MqttServer:
         environment = {name: value for name, value in os.environ.items()
                        if not name.startswith("AIKO_")}
         environment.update(
-            PYTHONPATH=str(_SOURCE), PYTHONUNBUFFERED="1", **variables)
+            PYTHONPATH=str(_SOURCE), PYTHONUNBUFFERED="1",
+            PYTHONUSERBASE=site.getuserbase(), **variables)
         environment.update(AIKO_MQTT_HOST=_HOST,
-            AIKO_MQTT_PORT=str(self.port), AIKO_NAMESPACE=self.namespace)
+            AIKO_MQTT_PORT=str(self.port), HOME=str(self.directory))
+        environment.pop("AIKO_NAMESPACE", None)
+        if "AIKO_NAMESPACE" in os.environ:
+            environment["AIKO_NAMESPACE"] = self.namespace
         return environment
 
     def start(self, *arguments, **variables):
         """Run "python arguments" with "variables" added to its environment.
-        The host, port and namespace of this server cannot be replaced"""
+        The host, port, namespace and home directory cannot be replaced"""
 
         output = self.directory / f"process_{len(self._outputs) + 1}.log"
         with open(output, "wb") as output_file:

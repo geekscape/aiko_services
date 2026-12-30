@@ -8,7 +8,10 @@
 # returned.  socket.getaddrinfo() and socket.socket() are replaced by
 # fakes: no network is used.
 
+import os
 import socket
+import subprocess
+import sys
 
 import pytest
 
@@ -133,3 +136,31 @@ def test_the_answering_address_is_logged_at_debug_only(network, monkeypatch):
     assert configuration._resolve_mqtt_host("broker", 1883) == IPV4
     assert logged["info"] == []
     assert any(IPV4 in line for line in logged["debug"])
+
+def test_the_default_namespace_is_aiko(monkeypatch):
+    monkeypatch.delenv("AIKO_NAMESPACE", raising=False)
+    assert configuration.get_namespace() == "aiko"
+    monkeypatch.setenv("AIKO_NAMESPACE", "aikotest")
+    assert configuration.get_namespace() == "aikotest"
+
+DEFAULTS = """
+import aiko_services as aiko
+from aiko_services.main import recorder, recorder_cli, registrar
+print(aiko.aiko.TOPIC_REGISTRAR_BOOT, registrar._SERVICE_STATE_TOPIC,
+      recorder.STORE_URL)
+"""
+
+@pytest.mark.parametrize("namespace", [None, "aikotest"])
+def test_the_topics_of_a_new_process(namespace):
+    """Some topics are made at import, so each case needs a new process"""
+
+    environment = {name: value for name, value in os.environ.items()
+                   if name != "AIKO_NAMESPACE"}
+    if namespace:
+        environment["AIKO_NAMESPACE"] = namespace
+    result = subprocess.run([sys.executable, "-c", DEFAULTS], timeout=60,
+        env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    name = namespace or "aiko"
+    assert result.stdout.split() == [f"{name}/service/registrar",
+        f"{name}/+/+/+/state", f"file:~/.aiko_services/recorder/{name}/"]
