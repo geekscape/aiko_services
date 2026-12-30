@@ -233,7 +233,9 @@ self.run_hook(HOOK_NAME, lambda: {"k": v})           # framework fires it
 ```
 pip install -e .                      # dev install (hatchling backend)
 hatch run test                        # unit tests + coverage report (matches CI)
-pytest                                # unit tests alone (src/aiko_services/tests/unit)
+env -u AIKO_NAMESPACE pytest          # unit tests alone, default namespace "aiko": run this first
+AIKO_NAMESPACE=aikotest pytest        # unit tests again: both must pass before a push (CI does both)
+pytest src/aiko_services/tests/integration   # with a private MQTT server; also run it both ways
 flake8 . --select=E9,F63,F7,F82 --extend-exclude '.venv,.hatch,venv*'   # critical lint (matches CI)
 scripts/system_start.sh               # start mosquitto + Aiko Registrar (see scripts/)
 aiko_registrar  aiko_dashboard  aiko_pipeline  aiko_process  aiko_hyperspace   # console entry points

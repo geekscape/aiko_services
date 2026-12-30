@@ -254,6 +254,17 @@ version-divergence hole §3.7.
   current directory (2026-12-30). This is P14 for tests: they pass alone, together and in each
   order. Broker-backed integration tests need a
   mosquitto service in CI. Without one they must skip visibly, never pass vacuously.
+- **The default namespace is the first case** (2026-12-30) — most developers start with
+  `AIKO_NAMESPACE` unset. Their namespace is thus `aiko`. All unit and integration tests
+  must pass with it unset, and then with `AIKO_NAMESPACE=aikotest`. Run both before a push. A
+  result with only one of them is not "all tests pass", and a report names the cases that ran.
+  A test makes its topics from `get_namespace()`. If its topics are fixed, it gives their
+  namespace to the code under test. PR #182 passed with `aikotest`, and failed in the CI with the default.
+- **No test reaches the MQTT server or the files of the user** (2026-12-30). With the default
+  namespace, a test has the same topics as the Services that the developer runs.
+  `tests/conftest.py` thus names an MQTT port that has no server. A test that needs a server
+  uses `MqttServer` (`tests/integration/mqtt_server.py`), which has its own port and a
+  temporary home directory. A separate namespace does not replace this isolation.
 - **A timing test waits for its outcome** — a test that runs the real event loop ends when
   its outcome holds, or at a deadline. It never ends after a fixed time. A fixed 0.5 s passed
   on macOS and failed on a Raspberry Pi 4 in every full run (2026-11-02).
