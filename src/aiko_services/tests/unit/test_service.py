@@ -221,3 +221,30 @@ def test_a_copy_of_an_empty_services():
     assert list(clone) == []
 
 # --------------------------------------------------------------------------- #
+
+# An Actor that is not registered ------------------------------------------- #
+
+def test_an_actor_that_is_not_registered_has_no_topics():
+    """Its topics were "None/in" and "None/control", which all of these
+    Actors had, and any MQTT client could call their functions there"""
+
+    from aiko_services.main import (
+        ActorImpl, actor_args, aiko, compose_instance
+    )
+    init_args = actor_args("not_registered")
+    init_args["register_service"] = False
+    actor = compose_instance(ActorImpl, init_args)
+
+    for name in ("control", "in", "log", "out", "state"):
+        assert getattr(actor, f"topic_{name}") is None
+    assert not {None, "None/in", "None/control"} & set(
+        aiko.process._message_handlers)
+    actor.ec_producer.update("lifecycle", "busy")     # it still operates
+    assert actor.share["lifecycle"] == "busy"
+
+    def handler(_aiko, _topic, _payload):
+        pass
+    actor.add_message_handler(handler, "aikotest/a_topic")
+    assert "aikotest/a_topic" in aiko.process._message_handlers
+    actor.remove_message_handler(handler, "aikotest/a_topic")
+    assert "aikotest/a_topic" not in aiko.process._message_handlers

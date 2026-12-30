@@ -294,7 +294,7 @@ def test_the_store_is_private(start, tmp_path):
     assert (store / "log/0").stat().st_mode & 0o777 == 0o600
 
 def test_no_client_reaches_the_storage(start):
-    """An Actor that is not registered subscribes to "None/in".  A client
+    """An Actor that is not registered subscribed to "None/in".  A client
     could send it "(destroy log)" """
 
     start()

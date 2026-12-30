@@ -779,16 +779,10 @@ def reply_item(kind, record):
 @functools.cache
 def _create_storage():
     """One for the process, because two Actors that are not registered cannot
-    have one name.  An Actor that is not registered has no topic path, and
-    subscribes to "None/in".  Any client can publish there, for example a
-    function that removes the log, so the subscriptions are removed"""
+    have one name"""
 
-    storage = StorageFileImpl.create_storage(
+    return StorageFileImpl.create_storage(
         "recorder_storage", register_service=False)
-    for topic in (storage.topic_in, storage.topic_control):
-        for handler in list(aiko.process._message_handlers.get(topic, [])):
-            aiko.process.remove_message_handler(handler, topic)
-    return storage
 
 def store_directory(store_url):
     """The directory of a STORAGE_URL.  A ValueError if it is not "file:" """
