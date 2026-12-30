@@ -8,6 +8,13 @@ pre-publication history is maintained privately.
 
 ## 2026-12-30
 
+- **Creation** — [adr/ADR-032_ReleaseWhatIsAcquired.md](adr/ADR-032_ReleaseWhatIsAcquired.md), and
+  **P14** in [p_00_DesignPrinciples.md](p_00_DesignPrinciples.md): what is acquired is released. A
+  release function of an Actor is deferred amendment DA-7. The number is claimed in the registry
+  in the same change. Directed by the project lead.
+- **Update** — [g_03_AgentContext.md](g_03_AgentContext.md) and
+  [e_06_TestingStrategy.md](e_06_TestingStrategy.md): the defects of `remove_message_handler()` and
+  `topic_matcher()` are corrected. The clean-up of unit tests has more resources.
 - **Update** — [adr/ADR-031_RecorderStoreAndHistory.md](adr/ADR-031_RecorderStoreAndHistory.md),
   still a proposal: in decision 2, `add` replaces `store`, and `read` replaces `restore`. The
   other Interfaces use `add` for an item in a container.

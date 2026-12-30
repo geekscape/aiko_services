@@ -8,7 +8,7 @@ audience: [ai-coding-agents]
 status: operational
 ste: adapted
 related: [a_00_ArchitectureReview_2026-06, p_00_DesignPrinciples]
-last_updated: 2026-11-24
+last_updated: 2026-12-30
 ---
 
 # CLAUDE.md / AGENTS.md — Aiko Services
@@ -290,18 +290,17 @@ aiko_registrar  aiko_dashboard  aiko_pipeline  aiko_process  aiko_hyperspace   #
   avro `validate()` boolean (avro returns False, it does not raise). Thus invalid definitions
   pass silently. The schema also restricts parameter values to bool/int/null/string, yet
   shipped examples use floats.
-- **`process.py remove_message_handler()` is broken for binary and wildcard topics** — the
-  binary branch removes from the *wildcard* list (`del list[str]` → `TypeError`). The last
-  handler of a topic is never unsubscribed. Two reviews found this independently. PR #55
-  proposes a fix. Until it lands, use one subscription per process, never removed, and stop
-  the traffic at its source (a lease).
+- **Release what you acquire (P14)** — remove each message handler, timer and mailbox that you add.
+  `remove_message_handler()` operates for binary and wildcard topics, and unsubscribes after the
+  last handler (corrected 2026-12-30). An Actor has no function that releases its own
+  registrations yet (DA-7).
 - **`process.py` Service ids can collide** — `remove_service()` decrements `service_count`,
   and `add_service()` uses that count to mint the next id. Thus add→remove→add reuses the id
   and topic path of a live Service.
-- **`process.py topic_matcher()` is narrower than MQTT wildcard semantics** — `#` matches
-  exactly one extra level, and `+` compares only the first and last tokens (`a/+/c` also
-  matches `a/x/y/c`). Subscriptions use real MQTT semantics. Thus dispatch can drop
-  deliveries or over-match them.
+- **Subscriptions that overlap** — an MQTT server can send one copy of a message for each
+  subscription that agrees with it. `topic_matcher()` agrees with the MQTT rules (corrected
+  2026-12-30), so each copy calls the handler. Use `topic_filter_cover()` to join the filters. A
+  handler returns `MESSAGE_IGNORED` for a message that it does not use.
 - **A `StreamEvent.ERROR` from any PipelineElement destroys the Stream** —
   `_process_stream_event()` calls `destroy_stream()` at once. A DataSource frame generator
   then stops, and the process continues with no Stream and no new Frames. For a fault in one
