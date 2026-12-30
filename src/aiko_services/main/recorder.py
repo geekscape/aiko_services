@@ -330,6 +330,11 @@ class RecorderImpl(Recorder):
             "storage.url": self._store_url}.get(name)
 
     def _registrar_handler(self, action, registrar):
+        """The last will of the primary Registrar is "(primary absent)", and
+        not "(absent)" as for each other process, so its end is marked here"""
+
+        if action == "absent" and self._registrar:
+            self._process_ended(f"{self._registrar.rpartition('/')[0]}/")
         self._registrar = registrar.get("topic_path")  \
             if action == "found" and registrar else None
 

@@ -165,14 +165,22 @@ def test_a_receiver_that_stops_for_1_s_gets_4096_records(server):
              if line.startswith("REPLY")]
     assert line.split()[:4] == ["REPLY", "True", "4096", "4096"]
 
+@pytest.mark.parametrize("kind", ["service", "registrar"])
 @pytest.mark.parametrize("end", ["stop", "kill"])
-def test_the_end_of_a_process_is_marked(server, end):
-    """From the server itself: it sends "(absent)" for the process"""
+def test_the_end_of_a_process_is_marked(server, end, kind):
+    """From the server itself: it sends "(absent)" for the process, and
+    "(primary absent)" for the primary Registrar"""
 
-    service = server.start("-c", RECORDER, f"{server.namespace}/x/1/0/log")
+    if kind == "service":
+        service = server.start("-c", RECORDER, f"{server.namespace}/x/1/0/log")
+        assert wait_for(lambda: "CONNECTED" in server.output(service), 10)
+    else:
+        boot = server.collect(f"{server.namespace}/service/registrar")
+        service = server.start(*REGISTRAR)
+        assert wait_for(lambda: any("found" in payload
+            for payload in boot.payloads()), 10), server.output(service)
     recorder, topic = start_recorder(server)
     source = f"{server.namespace}/{get_hostname()}/{service.pid}/0/log"
-    assert wait_for(lambda: "CONNECTED" in server.output(service), 10)
     server.publish(source, "text")
 
     getattr(server, end)(service)

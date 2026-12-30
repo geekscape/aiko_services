@@ -109,9 +109,9 @@ advice. The exit status is 0, 1 or 2, for a script or a monitor.
 - *Exactly as it arrived.* The Recorder adds its arrival time, and changes no
   character. The time of the sender is in the text.
 - *The end of a process.* A host uses a process id again, so one topic can have
-  the records of two processes. A line `process ended` divides them. The
-  primary [Registrar](registrar.md) has no such line, because its last will is
-  for a different topic.
+  the records of two processes. A line `process ended` divides them. For
+  the primary [Registrar](registrar.md), the Recorder uses `(primary absent)`,
+  because that Registrar sends no `(absent)` of its own.
 - *A problem with the disk does not stop the Recorder.* It continues in
   memory. `storage.state` shows `fault`, or `stopped` when there is little free
   space, and `metrics.not_stored` counts the records.

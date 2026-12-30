@@ -684,6 +684,24 @@ def test_an_absent_of_a_topic_that_is_not_recorded(start, topic, payload):
 
     assert "ended" not in [flag for _, flag in lines(actor)]
 
+def test_the_end_of_the_primary_registrar(start):
+    """Its last will is "(primary absent)", and not "(absent)".  Only the
+    Registrar that was the primary gets a mark"""
+
+    actor = start()
+    deliver(actor, A, "text")
+    deliver(actor, B, "text")
+    actor._registrar_handler("absent", None)         # none was found
+    assert "ended" not in [flag for _, flag in lines(actor)]
+
+    actor._registrar_handler("found", {"topic_path": "aikotest/host/1/1"})
+    assert lines(actor, A) == [(A, "text")]
+    actor._registrar_handler("absent", None)
+    actor._registrar_handler("absent", None)
+
+    assert lines(actor) == [(A, "text"), (B, "text"), (A, "ended")]
+    assert actor._registrar is None
+
 @pytest.mark.parametrize("state", ["stopped", "none"])
 def test_no_end_mark_when_nothing_is_stored(start, state):
     actor = start(store=state != "none")
