@@ -8,7 +8,7 @@ audience: [architects, developers, ai-coding-agents]
 status: execution-plan
 ste: adapted
 related: [e_03_FirstClassAgents, p_02_CandidatePrinciples]
-last_updated: 2026-11-09
+last_updated: 2026-12-30
 ---
 
 # Aiko Services — Testing Strategy: Roadmap, Design, Execution, ADRs
@@ -250,8 +250,21 @@ version-divergence hole §3.7.
   leaves the message layer unset, and later tests in the same session fail on order
   (observed 2026-09-27 in the display tests). `tests/unit/conftest.py` restores the event
   loop's timers and mailboxes after each unit test, and `AIKO_TEST_REPORT_LEAKS=1` lists the
-  tests that leave them behind (2026-11-02). Broker-backed integration tests need a
+  tests that leave them behind (2026-11-02). It also restores the message handlers, Services and
+  current directory (2026-12-30). This is P14 for tests: they pass alone, together and in each
+  order. Broker-backed integration tests need a
   mosquitto service in CI. Without one they must skip visibly, never pass vacuously.
+- **The default namespace is the first case** (2026-12-30) — most developers start with
+  `AIKO_NAMESPACE` unset. Their namespace is thus `aiko`. All unit and integration tests
+  must pass with it unset, and then with `AIKO_NAMESPACE=aikotest`. Run both before a push. A
+  result with only one of them is not "all tests pass", and a report names the cases that ran.
+  A test makes its topics from `get_namespace()`. If its topics are fixed, it gives their
+  namespace to the code under test. PR #182 passed with `aikotest`, and failed in the CI with the default.
+- **No test reaches the MQTT server or the files of the user** (2026-12-30). With the default
+  namespace, a test has the same topics as the Services that the developer runs.
+  `tests/conftest.py` thus names an MQTT port that has no server. A test that needs a server
+  uses `MqttServer` (`tests/integration/mqtt_server.py`), which has its own port and a
+  temporary home directory. A separate namespace does not replace this isolation.
 - **A timing test waits for its outcome** — a test that runs the real event loop ends when
   its outcome holds, or at a deadline. It never ends after a fixed time. A fixed 0.5 s passed
   on macOS and failed on a Raspberry Pi 4 in every full run (2026-11-02).
@@ -405,8 +418,9 @@ contains a ready-made "To Do: Tests" scenario list.
 
 **Known bugs a first test pass should pin down** (all found or confirmed
 during the audit): `process.py remove_message_handler()` binary-topic
-branch. `process.py` Service-id reuse after `remove_service()`.
-`process.py topic_matcher()` divergence from MQTT wildcard semantics.
+branch (fixed and tested 2026-12-30). `process.py` Service-id reuse after `remove_service()`.
+`process.py topic_matcher()` divergence from MQTT wildcard semantics (fixed and tested
+2026-12-30).
 `Stream.set_state()` ERROR-downgrade (fixed 2026-12-18). Avro validation return
 discarded in `parse_pipeline_definition()`. ECProducer f-string incremental
 encoding compared with `generate()` snapshots. `event.py remove_timer_handler()`

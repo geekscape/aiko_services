@@ -96,6 +96,7 @@ Not in this MVP:
 | D38 | After the MVP, old records are removed automatically. A maximum size always applies. An expiry period, for example two weeks, applies only if a person sets it. This changes D6, and answers Q21 (2026-12-30) | Section 4.12, "Update, redact and roll-ups", and section 9, item 28 |
 | D39 | `aiko_recorder` has no default sub-command: `aiko_recorder run` starts it. This changes "What operates today continues" in section 4.16. `aiko_registrar` does not change: `run` stays optional and the default (2026-12-30) | Section 4.16. No release has `aiko_recorder`. Each release has `aiko_registrar`, so a change there needs a plan (section 9, item 29) |
 | D40 | `ECProducer` and `ECConsumer` permit a `.` in a key, as `%2E` in the item name. This is not a third level (2026-12-30) | `ec_item_name()` in `main/share.py`. Section 9, item 19 stays as it is |
+| D41 | `Storage` and HyperSpace get a safe posture, which only reads. `--safe` and `--unsafe` select it, as for `aiko_process run`. `--safe` is the default immediately, with no period of deprecation. This is a security correction, and the first work after the MVP (2026-12-30) | Section 9, item 30 |
 
 ## 3. What the source does today
 
@@ -1930,9 +1931,10 @@ removal of old records, on 2026-12-30 (D38). A new question goes here.
 
 ## 9. Follow-up work, not in this MVP
 
-Three items start immediately after the MVP. The first is the repair of `Storage`
-and HyperSpace, item 25 (D33). It is small. The second is the limits of the
-store, item 28 (D38). The third is urgent and important:
+Four items start immediately after the MVP. The first is a critical security
+correction of `Storage` and HyperSpace, item 30 (D41). The second is the repair of
+the same two, item 25 (D33). It is small. The third is the limits of the
+store, item 28 (D38). The fourth is urgent and important:
 **E11, a log for each Service** (section 4.7). E12 is next. The other items
 are:
 
@@ -2001,7 +2003,7 @@ are:
     flush it. E2 found this. The record store puts a damaged one aside
     (section 3, "Start and stop", of [record form](record_form.md)).
     HyperSpace has the same problem and no repair. *This starts immediately
-    after the MVP (D33).* The work is: `Storage` reads the list so that a
+    after item 30 (D33).* The work is: `Storage` reads the list so that a
     damaged line does not stop it, writes and flushes it safely, and can make
     it again from the entries. Tests of damage are part of it. The record store
     then does not need its own repair
@@ -2029,6 +2031,9 @@ are:
     hosts, scripts and ProcessManager definition files that operate today. It
     needs its own plan and schedule, with a period in which the short form still
     operates and shows that it is deprecated
+30. **Critical, security: a safe posture for `Storage` and HyperSpace (D41).**
+    *This is the first work after the MVP.* Today, each client of the MQTT
+    server can change or stop them. Section 9.1 has the scope
 
 Items 19 to 22 are from the review of E0. Each one is separate work with its
 own pull request, and in a different session.
@@ -2043,6 +2048,65 @@ Item 7 needs its own design and review. The proposed order is:
   for the user. `sqlite:` follows.
 - The same ranges send fMP4 files. The StoreForward roadmap already has fMP4.
 - `otlp://` becomes the output of the OTelBridge.
+
+### 9.1 The safe posture of Storage and HyperSpace (item 30)
+
+`aiko_storage_file run` and `aiko_hyperspace run` get `--safe` and `--unsafe`. The
+safe posture accepts only the functions that read: `list`, `dump` and
+`set_log_level`. The ProcessManager has this already, with FunctionGate, and
+publishes the posture as `safe`. The same form applies here.
+
+The posture belongs to the Implementation, and the option only selects it. Thus
+each program that composes `StorageFileImpl`, `HyperSpaceImpl` or `CategoryImpl`
+has it. An option of the command alone does not protect them.
+
+These are the ways in that the work must close. "Measured" is a test on a
+private MQTT server on 2026-12-30.
+
+| Way in | Result today | Evidence |
+|---|---|---|
+| The `in` topic of `Storage` and HyperSpace | `create`, `destroy`, `remove`, `update` and `exit` operate for each client | From the source |
+| The `in` topic of each Category. HyperSpace registers one Actor for each | `add` put an entry in a Category, and HyperSpace did not take part | Measured |
+| The `control` topic | `(remove entries.example)` removed a Category from the memory of HyperSpace. The disk still had it | Measured |
+| A pathname that is not in the storage directory | `destroy` removes a symbolic link anywhere that the process has permission | From the source |
+| An `ECConsumer` or `ServicesCache` of a Service that is not registered | It subscribes to a topic that starts with `None/`. A client put a false value in the cache of an `ECConsumer`. No function call is possible | Measured for `ECConsumer`, from the source for `ServicesCache` |
+
+The last one stays after the correction in `ServiceImpl`, because `share.py` makes
+these topics itself. No code in this repository uses them in this way today.
+The correction belongs in `share.py`, so that each Service has it.
+
+- *The commands of a person do not change.* `--bootstrap` reads and writes the
+  disk directly, with the permissions of that person.
+- *HyperSpace still writes to its own `Storage`.* That is a call in the same
+  process, and FunctionGate examines only messages from the MQTT server.
+- *Tests:* each way in above, in the two postures, with a private MQTT server.
+- *The default is `--safe`, immediately* (the project lead, 2026-12-30). There is
+  no period of deprecation, because the security problem is more important than
+  compatibility here. `aiko_hyperspace create`, `add`, `update`, `remove` and
+  `destroy` are thus refused until a person starts HyperSpace with `--unsafe`.
+  The release notes and the commit messages say so. A refused command tells the
+  person why, and names `--unsafe`. The documents that start HyperSpace or
+  `Storage` change in the same pull request.
+- *This is an exception for security.* Other changes to a command that is in a
+  release still need a period of deprecation (D39).
+
+**A general check of topics.** Each subscription of a Service goes through
+`add_message_handler()` of the Process, also one that does not use `ServiceImpl`.
+Thus it is the correct place for a second layer of protection:
+
+1. The source of a topic is correct. `ServiceImpl` does this today. `share.py` must
+   use the topic path of the Process for a Service that is not registered.
+2. `add_message_handler()` of the Process refuses a topic that is None, empty,
+   or has `None` as a level. It raises an error, because this is a defect in the
+   code. To ignore it hides the defect. `publish()` of the message layer
+   does the same check: today it accepts `None/out`.
+3. A test examines each topic that the Services of this repository subscribe
+   to.
+
+The check does not know who sent a message, or if a function is destructive.
+FunctionGate and the safe posture do that. A filter that a client gives, for
+example to `record_start`, gives a refusal and not an error that stops the
+handler.
 
 ## 10. Review of 2026-12-29
 

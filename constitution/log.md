@@ -8,6 +8,18 @@ pre-publication history is maintained privately.
 
 ## 2026-12-30
 
+- **Update** — [e_06_TestingStrategy.md](e_06_TestingStrategy.md) §5 and
+  [g_02_ClaudeCodeOperatingGuide.md](g_02_ClaudeCodeOperatingGuide.md): tests run with
+  `AIKO_NAMESPACE` unset first, and then with `aikotest`. No test reaches the MQTT server or the
+  files of the user. [g_03_AgentContext.md](g_03_AgentContext.md) has the commands. Directed by the
+  project lead.
+- **Creation** — [adr/ADR-032_ReleaseWhatIsAcquired.md](adr/ADR-032_ReleaseWhatIsAcquired.md), and
+  **P14** in [p_00_DesignPrinciples.md](p_00_DesignPrinciples.md): what is acquired is released. A
+  release function of an Actor is deferred amendment DA-7. The number is claimed in the registry
+  in the same change. Directed by the project lead.
+- **Update** — [g_03_AgentContext.md](g_03_AgentContext.md) and
+  [e_06_TestingStrategy.md](e_06_TestingStrategy.md): the defects of `remove_message_handler()` and
+  `topic_matcher()` are corrected. The clean-up of unit tests has more resources.
 - **Update** — [adr/ADR-031_RecorderStoreAndHistory.md](adr/ADR-031_RecorderStoreAndHistory.md),
   still a proposal: in decision 2, `add` replaces `store`, and `read` replaces `restore`. The
   other Interfaces use `add` for an item in a container.

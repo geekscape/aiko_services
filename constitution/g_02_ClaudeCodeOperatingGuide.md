@@ -7,7 +7,7 @@ audience: [project-lead, ai-coding-agents]
 status: operational
 ste: adapted
 related: [e_06_TestingStrategy]
-last_updated: 2026-11-02
+last_updated: 2026-12-30
 ---
 
 # Aiko Services — Claude Code Operating Guide
@@ -330,8 +330,13 @@ correct until a person holds the button down and then releases it.
 **A pattern as the target** (2026-10-23, 2026-11-02). Resolve a kill, a removal or a publish to
 an exact process id, path or topic, and confirm that it is yours, before you act. The
 development host runs the lead's own long-lived Services in the default namespace. A pattern
-wide enough to match a test process matches them too. Run test Services in
-`AIKO_NAMESPACE=aikotest`.
+wide enough to match a test process matches them too. On an MQTT server that others use, run
+test Services in `AIKO_NAMESPACE=aikotest`. Test the default namespace on a private MQTT server
+(`e_06_TestingStrategy.md` §5).
+
+**A test in one namespace only** (2026-12-30). Run the tests with `AIKO_NAMESPACE` unset, and then
+with `aikotest`. One session ran only `aikotest` and reported that all tests passed. The CI then
+failed for each Python version with the default namespace, which most developers use.
 
 **An editable install that points elsewhere** (2026-11-02). Test a worktree with
 `PYTHONPATH=src`, or print `aiko_services.__file__` first. An editable install follows the

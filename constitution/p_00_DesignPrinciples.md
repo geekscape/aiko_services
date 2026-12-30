@@ -1,6 +1,6 @@
 ---
 title: Aiko Services — Framework Design Principles
-description: The framework design principles (P1–P10, P12, P13) — the constitution
+description: The framework design principles (P1–P10, P12–P14) — the constitution
   of the framework. When a specification is silent, decisions appeal to these
 type: principles
 audience: [architects, developers, ai-coding-agents]
@@ -10,8 +10,8 @@ related: [e_00_TransitionPlan, p_01_PrinciplesGovernance,
   p_02_CandidatePrinciples, s_00_Specifications, s_02_InterfaceComposition,
   a_00_ArchitectureReview_2026-06, adr/ADR-021_SynthesizedDefaultInit,
   adr/ADR-022_CompositionBoundary, adr/ADR-023_GuardedEvalDefaultDeny,
-  adr/ADR-029_UnreliableLinksStoreForward]
-last_updated: 2026-12-18
+  adr/ADR-029_UnreliableLinksStoreForward, adr/ADR-032_ReleaseWhatIsAcquired]
+last_updated: 2026-12-30
 ---
 
 # Aiko Services — Framework Design Principles
@@ -436,11 +436,39 @@ claim delivery or robustness that tests of link failure have not shown.
 
 ---
 
+## P14. What is acquired is released
+
+*(Adopted 2026-12-30, ADR-032.)*
+
+**Rule.** The code that acquires a resource also gives the function that releases it. The release
+is complete, and it occurs after an error too. A resource is, for example:
+
+- A message handler, timer, mailbox, Lease or Service registration
+- A thread, process, socket, file, lock or temporary directory
+- A changed global state of the process: the current directory, an environment variable, a signal
+  handler or a module attribute
+
+A test leaves its process as it was. Tests thus pass alone, together, and in each order.
+
+*Why:* the Services of a process share one event loop and one connection. What stays behind has
+an effect on code that did not make it, far from the cause, and it uses memory and time (P9).
+
+*Known gap (2026-12-30):* an Actor has no function that releases what it registers. For unit
+tests, the fixture in `tests/unit/conftest.py` does it. The strengthened form is deferred amendment
+**DA-7**: an Actor releases its mailboxes, message handlers, timers, Leases and registration.
+
+*Forbidden:* new code that registers, opens or starts something with no way to release it. A
+release that is only a part, for example a handler that is removed while its topic stays. A test
+that needs a different test to run before it, or that passes only alone.
+
+---
+
 ## Precedence and prioritization (action 3, 2026-07-07)
 
 ### Precedence among the adopted principles (conflict resolution)
 
-All adopted principles bind (P1–P10, plus P12 since 2026-07-13 and P13 since 2026-11-24). Precedence exists for the case
+All adopted principles bind (P1–P10, plus P12 since 2026-07-13, P13 since
+2026-11-24 and P14 since 2026-12-30). Precedence exists for the case
 two principles genuinely collide in a design decision — a lower tier never justifies violating a
 higher tier. Within a tier, the project lead decides by ADR.
 
@@ -453,13 +481,14 @@ higher tier. Within a tier, the project lead decides by ADR.
   dataflow graphs), P12 (guarded-by-default public API surface — added 2026-07-13), P13
   (StoreForward across unreliable links, no remote broker at the edge — added 2026-11-24). Violations
   are serious but repairable by refactoring one implementation.
-- **Tier 3 — disciplines.** P9 (edge-first frugality), P10 (elegance). These govern *how*
+- **Tier 3 — disciplines.** P9 (edge-first frugality), P10 (elegance), P14 (what is acquired is
+  released — added 2026-12-30). These govern *how*
   decisions are executed rather than *what* the architecture is — with two scoped exceptions
   that survive from the principles themselves: P9 remains decisive for runtime dependency and
   footprint questions ("the Raspberry-Pi-class device wins the argument"), and P10 is the
   universal tiebreaker: when multiple compliant designs remain, the smallest that composes wins.
 
-### Deferred amendments DA-1…DA-6
+### Deferred amendments DA-1…DA-7
 
 Per the "principles are current, not aspirational" policy (G3), five strengthenings of
 P1/P3/P4/P5/P8 are **deferred amendments** — normative intentions held in the roadmap, not
@@ -474,6 +503,9 @@ drift from the code.
 PipelineElements and remote Streams are carried over the StoreForward layer, with pull and push
 transports. A conformance suite of link-failure tests applies to each implementation. Its
 wording is in P13's *Known gap* note.
+
+**DA-7 (2026-12-30, ADR-032)** — strengthens P14: one function of an Actor releases all that the
+Actor registered. Its wording is in P14's *Known gap* note.
 
 ---
 
@@ -530,7 +562,7 @@ Possibly a project principle rather than a framework principle. Action (2) decid
 
 ## How agents should use this document
 
-Before proposing a change, check it against the adopted principles (P1–P10, P12, P13). If a change
+Before proposing a change, check it against the adopted principles (P1–P10, P12–P14). If a change
 conflicts with a principle, the change is wrong or the principle needs an ADR — there is no
 third option. In review, citing a
 principle by number ("rejected: violates P3, introduces a blocking getter") is the expected style:
@@ -541,6 +573,10 @@ section or critique U/S number) so that a future reader can reconstruct *why* ea
 
 ## Change log
 
+- **2026-12-30** — **P14 adopted** (directed by the project lead, ADR-032): the code that
+  acquires a resource gives the function that releases it, and each test leaves its process as
+  it was. An Actor has no such function today, which is deferred amendment DA-7. P14 joins
+  Tier 3.
 - **2026-12-18** — P13 amended (directed and approved by the project lead, ADR-030). A
   remote MQTT server can carry the StoreForward transport. The data stays on the edge disk
   until the receiver answers that it applied the data.
