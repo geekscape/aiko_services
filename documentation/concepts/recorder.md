@@ -113,7 +113,8 @@ advice. The exit status is 0, 1 or 2, for a script or a monitor.
   because that Registrar sends no `(absent)` of its own.
 - *A problem with the disk does not stop the Recorder.* It continues in
   memory. `storage.state` shows `fault`, or `stopped` when there is little free
-  space, and `metrics.not_stored` counts the records.
+  space, and `metrics.not_stored` counts the records. When storage continues,
+  `read` shows `records absent` at that place.
 - *One Recorder for each store.* A second one does not start. To run
   one Recorder for each site is sufficient.
 - *A host name with dots.* In the name of a shared variable, each dot of a
@@ -255,7 +256,7 @@ Services, for example the Registrar. The functions `add`, `read`, `list`,
 | `list(topic_response, kind, sources)` | New, from E3 |
 | `update(topic_response, kind, changes)` | New, from E6. Denied with no `--allow_change` |
 | `redact(topic_response, kind, numbers)` | New, from E6. Denied with no `--allow_change` |
-| `record_start(topic_path_filter)` | None |
+| `record_start(topic_path_filter)` | At most 64 filters. The Recorder refuses one more, with a warning (D43) |
 | `record_stop(topic_path_filter)` | It stops recording, and the stored records stay |
 | `exit()` | New. It ends the process, after a normal stop of the store. `aiko_recorder exit` sends `(exit)` |
 | `stop()` | Refused. It is not on the allow list, because `exit` has the one name for this function |
@@ -407,10 +408,6 @@ line", of the plan has each option.
 - No size limit and no expiry. Storage stops at `storage_free`
 - After a write error, `list` can count a record two times, because two files
   have it. `read` gives it one time
-- Records that arrive while the state is `stopped` leave no mark in the store.
-  Only `metrics.not_stored` shows them
-- The number of filters has no maximum. With 600 filters, one `record_start`
-  takes about 60 ms
 - Replay, which `s_02_InterfaceComposition` says lands here
 - A recording identity of its own, instead of the filter
 - The shared state carries the newest record of each topic, and not the

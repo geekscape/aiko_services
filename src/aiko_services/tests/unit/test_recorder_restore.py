@@ -236,8 +236,31 @@ def test_low_space_stops_storage_and_starts_it_again(start, disk):
     actor._write_timer()
     assert actor.share["storage"]["state"] == "storing"
     deliver(actor, A, "four")
+    expected = [("one", None), (2, "absent"), ("four", None)]
+    assert [(record.payload, record.flag)
+            for record in actor._store.read("log")] == expected
+    actor.close_store()
+
+    actor = start()                                  # also after a start
+    assert [(record.payload, record.flag)
+            for record in actor._store.read("log")] == expected
+
+def test_a_long_stop_of_storage_has_a_bound(start, disk, monkeypatch):
+    """The numbers that are used without a record have a maximum"""
+
+    monkeypatch.setattr(record_store_module, "NUMBERS_SKIPPED", 10)
+    actor = start()
+    deliver(actor, A, "one")
+    disk["free"] = 1
+    for _ in range(3):
+        actor._write_timer()
+        deliver(actor, A, *["text"] * 10)
+    assert metric(actor, "not_stored") == 30
+    disk["free"] = 50
+    actor._write_timer()
+    deliver(actor, A, "two")
     assert [record.payload for record in actor._store.read("log")] ==  \
-        ["one", "four"]
+        ["one", 10, "two"]
 
 @pytest.mark.parametrize("name", ["write", "flush", "flush_paths"])
 def test_a_disk_fault_does_not_stop_the_recorder(start, host, name):

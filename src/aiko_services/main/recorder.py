@@ -108,6 +108,7 @@ STATES = frozenset((
     "storage.state", "storage.url"))
 
 COUNT_MAXIMUM = 65_536   # records that a request can ask for
+FILTERS_MAXIMUM = 64     # each message is compared with each filter
 SOURCES_MAXIMUM = 64     # in one request
 
 # The text of a reply for a record that has no text of its own
@@ -168,7 +169,7 @@ class Recorder(Actor):
     def record_start(self, topic_path_filter):
         """Record the log topics that match this filter as well.  The
         filter is the identity of a recording, so recording one twice
-        changes nothing.  Projection: command"""
+        changes nothing.  At most 64 filters.  Projection: command"""
 
     @abstractmethod
     def record_stop(self, topic_path_filter):
@@ -396,6 +397,10 @@ class RecorderImpl(Recorder):
             return
         if topic_path_filter in self._filters:
             return                              # already recording it
+        if len(self._filters) >= FILTERS_MAXIMUM:
+            self._report("filters", f"There are {FILTERS_MAXIMUM} filters.  "
+                         f"Not recorded: {topic_path_filter:.300}")
+            return
         self._filters.append(topic_path_filter)
         self._subscribe()
         self.ec_producer.update("filters", list(self._filters))
@@ -522,7 +527,9 @@ class RecorderImpl(Recorder):
         if not topic.endswith("/log") or self._storage_state == "none":
             return
         number = None
-        if self._store and self._storage_state != "stopped":
+        if self._store and self._storage_state == "stopped":
+            self._store.skip("log")            # read() shows that it is absent
+        elif self._store:
             try:
                 number = self._store.add("log", topic, payload)
             except ValueError as error:        # not a correct source

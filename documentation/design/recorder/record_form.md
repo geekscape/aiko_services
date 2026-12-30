@@ -148,6 +148,10 @@ STORE/history/...       the same names
 - *Maximum size.* The active file closes when the next line does not fit in
   8,388,608 bytes. A line is never in two files. A line that is larger is not
   stored, and is counted in `metrics.not_stored`.
+- *Records that are not stored.* When storage is `stopped`, or too many records
+  wait, each record that is not stored uses a number (D42). A reader thus shows
+  absent records. At most 16,384 records use a number until the next write, so
+  the count that a reader shows can be too small.
 - *`binary` lines.* The Recorder gets each payload as bytes. A payload that is
   not UTF-8 text becomes a `binary` line, and each other one a `record` line.
 - *Permissions.* Each file is readable and writable only by its owner.

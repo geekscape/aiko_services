@@ -97,6 +97,8 @@ Not in this MVP:
 | D39 | `aiko_recorder` has no default sub-command: `aiko_recorder run` starts it. This changes "What operates today continues" in section 4.16. `aiko_registrar` does not change: `run` stays optional and the default (2026-12-30) | Section 4.16. No release has `aiko_recorder`. Each release has `aiko_registrar`, so a change there needs a plan (section 9, item 29) |
 | D40 | `ECProducer` and `ECConsumer` permit a `.` in a key, as `%2E` in the item name. This is not a third level (2026-12-30) | `ec_item_name()` in `main/share.py`. Section 9, item 19 stays as it is |
 | D41 | `Storage` and HyperSpace get a safe posture, which only reads. `--safe` and `--unsafe` select it, as for `aiko_process run`. `--safe` is the default immediately, with no period of deprecation. This is a security correction, and the first work after the MVP (2026-12-30) | Section 9, item 30 |
+| D42 | When storage is `stopped`, each record that is not stored uses a number, so `read` shows `records absent` (Q22, 2026-12-30) | R2. Record form, section 2, "Records that are not stored" |
+| D43 | The Recorder has at most 64 filters. `record_start` refuses one more, with a warning (Q23, 2026-12-30) | R12. The same maximum as for the sources of one request |
 
 ## 3. What the source does today
 
@@ -1913,14 +1915,10 @@ Dashboard they are keys on the Log page.
 
 ## 7. Open questions
 
-The project lead answered Q1 to Q20 on 2026-12-29, and Q21, about the removal
-of old records, on 2026-12-30 (D38). The review of E3 on 2026-12-30 gave two
-new questions. Each one changes the contract:
-
-| # | Question | Recommendation |
-|---|---|---|
-| Q22 | When storage is `stopped`, records are not stored, and `read` does not show that they are absent. R2 says that a reader sees it. Is a mark necessary? | Yes. Use a number for each record that is not stored, as the Recorder does when too many records wait. `read` then shows `records absent` |
-| Q23 | Each client can add filters with `record_start`, with no maximum. Is a maximum necessary? | Yes, 64, as for the sources of one request. The Recorder refuses more, with a warning |
+None. The project lead answered Q1 to Q20 on 2026-12-29, and Q21, about the
+removal of old records, on 2026-12-30 (D38). The review of E3 gave Q22 and
+Q23, which the project lead answered on 2026-12-30 (D42, D43). A new question
+goes here.
 
 ## 8. Risks
 

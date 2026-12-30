@@ -63,7 +63,7 @@ NAME_SIZE = 256                      # characters of a source or a key
 NUMBER_JUMP = 200_000
 PENDING_LINES = 32_768               # records that wait for flush()
 PENDING_SIZE = FILE_SIZE             # bytes
-NUMBERS_SKIPPED = 16_384             # numbers with no record, for one fault
+NUMBERS_SKIPPED = 16_384             # with no record, until the next write
 
 RETRY_MAXIMUM = 60.0                 # seconds between attempts after an error
 
@@ -290,6 +290,12 @@ class RecordStore(Interface):
 
         "source" and "key" have 1 to 256 characters, with no control
         character and no colon at the end.  If not, it is a ValueError"""
+
+    @abstractmethod
+    def skip(self, kind):
+        """A record that the caller does not store uses a number, so that
+        read() shows an absent record.  At most 16,384 of them do this until
+        the next flush() that writes a record"""
 
     @abstractmethod
     def list(self, kind):
@@ -557,6 +563,10 @@ class RecordStoreFileImpl(RecordStore):
         if isinstance(payload, str):
             payload.encode("utf-8")            # else a ValueError
         return sequence.add(source, payload, key)
+
+    def skip(self, kind):
+        self._check_write()
+        self._sequence(kind).skip()
 
     def list(self, kind):
         return self._sequence(kind).list()
@@ -1229,14 +1239,17 @@ class _Sequence:
             self.flush()                       # they arrived in one period
         if self._is_full(data):
             self._not_stored += 1
-            if self._skipped < NUMBERS_SKIPPED:
-                self._skipped += 1             # a reader sees absent records
-                self._next_number += 1
+            self.skip()
             return None
         self._append(data)
         if not self._exposed:
             self.flush()
         return number
+
+    def skip(self):
+        if self._skipped < NUMBERS_SKIPPED:
+            self._skipped += 1                 # a reader sees absent records
+            self._next_number += 1
 
     def _is_full(self, data):
         return len(self._pending) >= PENDING_LINES or  \

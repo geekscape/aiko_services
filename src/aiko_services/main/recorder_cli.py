@@ -816,7 +816,8 @@ class Doctor:
             damaged -= 1                       # a write that continues
         if report["absent"]:
             self.add(area, FAULT, f"{kind}: {report['absent']} records are "
-                "lost", "They cannot be made again.  Examine the disk")
+                "lost", "The disk had an error, or little free space.  The "
+                "records cannot be made again")
         if damaged:
             self.add(area, WARNING, f"{kind}: {damaged} lines are damaged or "
                 "not complete", "One is usual after an abrupt stop.  If there "
