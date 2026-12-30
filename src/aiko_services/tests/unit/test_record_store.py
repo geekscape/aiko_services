@@ -1317,3 +1317,104 @@ def test_storage_and_hyperspace_are_not_changed(make, tmp_path):
     assert os.path.islink("log") and os.path.islink("log/0")
 
 # --------------------------------------------------------------------------- #
+
+# --------------------------------------------------------------------------- #
+# T3.3: the newest records of the newest sources, and the lock
+
+def newest(store, sources=9, count=9, files=9, select=lambda source: True):
+    return [(source, payloads(records)) for source, records in
+            store.newest("log", select, sources, count, files)]
+
+def test_the_newest_records_of_the_newest_sources(make):
+    store = make(file_size=400)
+    for index in range(12):
+        store.add("log", A if index % 3 else B, f"text {index}")
+        store.flush()
+    store.add("log", A, None)                        # a mark is not counted
+    store.add("log", A, b"\xff\x00")
+    store.flush()
+    assert len(files()) > 2
+    a = [f"text {index}" for index in (1, 2, 4, 5, 7, 8, 10, 11)]
+    b = [f"text {index}" for index in (0, 3, 6, 9)]
+
+    assert newest(store) == [(B, b), (A, [*a, b"\xff\x00"])]
+    assert newest(store, count=2) == [(B, b[-2:]), (A, [a[-1], b"\xff\x00"])]
+    assert newest(store, sources=1, count=2) == [(A, [a[-1], b"\xff\x00"])]
+    assert newest(store, select=lambda source: source == B) == [(B, b)]
+    store.close()
+
+    os.remove("log/0.index")                         # it is made again
+    store = make(file_size=400)
+    assert newest(store) == [(B, b), (A, [*a, b"\xff\x00"])]
+    store.close()
+
+def test_newest_has_a_bound_on_files(make, monkeypatch):
+    store = make(file_size=300)
+    store.add("log", B, "old")
+    for index in range(40):
+        store.add("log", A, f"text {index}")
+    store.close()
+    assert len(files()) > 12
+    store = make(file_size=300)
+    opened = set()
+    pieces_at = record_store_module._Sequence._pieces_at
+    monkeypatch.setattr(record_store_module._Sequence, "_pieces_at",
+        lambda self, name, offsets:
+            opened.add(name) or pieces_at(self, name, offsets))
+
+    (source, texts), = newest(store, files=3, count=99)
+
+    assert source == A and texts[-1] == "text 39" and "text 0" not in texts
+    assert opened == set(files()[-3:])
+    store.close()
+
+def test_newest_after_a_write_error_has_each_record_one_time(make):
+    """The records of the error are in two files, with the same numbers"""
+
+    host = Faulty()
+    store = make(host=host)
+    store.add("log", A, "first")
+    host.fail.add("flush")
+    store.add("log", A, "second")
+    assert store.flush() is False
+    host.fail.clear()
+    assert store.flush() is True
+    assert [words(name).count("record") for name in files()] == [2, 1]
+
+    assert newest(store) == [(A, ["first", "second"])]
+    store.close()
+
+def test_the_lock_is_for_one_process(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(record_store_module, "LOCK_TIMEOUT", 0.1)
+    lock = record_store_module.lock_store()
+    assert open("lock").read() == "(store 1 56ee3ed5)\n"
+    assert os.stat("lock").st_mode & 0o777 == 0o600
+    assert record_store_module.is_store_locked()
+
+    with pytest.raises(ValueError, match="in use"):
+        record_store_module.lock_store()
+
+    os.close(lock)
+    assert not record_store_module.is_store_locked()
+    os.close(record_store_module.lock_store())
+    assert open("lock").read() == "(store 1 56ee3ed5)\n"
+
+@pytest.mark.parametrize("data, is_correct", [
+    (record_store_module._close_line("(store 2"), False),
+    (record_store_module._close_line("(store 1"), True),
+    (b"", True), (b"(store 9 damaged", True)])
+def test_the_version_of_the_store(tmp_path, monkeypatch, data, is_correct):
+    """A later version is refused.  An abrupt stop can leave part of a line"""
+
+    monkeypatch.chdir(tmp_path)
+    with open("lock", "wb") as file:
+        file.write(data)
+    if is_correct:
+        os.close(record_store_module.lock_store())
+        assert open("lock").read() == "(store 1 56ee3ed5)\n"
+    else:
+        with pytest.raises(ValueError, match="version 2"):
+            record_store_module.lock_store()
+        assert open("lock", "rb").read() == data
+        assert not record_store_module.is_store_locked()

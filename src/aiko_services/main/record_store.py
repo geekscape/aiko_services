@@ -45,8 +45,9 @@ from aiko_services.main.utilities.parser import generate_symbol, parse
 __all__ = [
     "BEGINNING", "FLAG_ABRUPT", "FLAG_ABSENT", "FLAG_BINARY", "FLAG_ENDED",
     "FLAG_REDACTED", "FLAG_UPDATED", "KINDS", "Line", "Record", "RecordStore",
-    "RecordStoreFileImpl", "history_line", "mark_line", "read_line",
-    "record_line", "record_store_args", "update_line"
+    "RecordStoreFileImpl", "history_line", "is_store_locked", "lock_store",
+    "mark_line", "read_line", "record_line", "record_store_args",
+    "update_line"
 ]
 
 KINDS = ("log", "history")
@@ -65,6 +66,10 @@ PENDING_SIZE = FILE_SIZE             # bytes
 NUMBERS_SKIPPED = 16_384             # numbers with no record, for one fault
 
 RETRY_MAXIMUM = 60.0                 # seconds between attempts after an error
+
+LOCK_NAME = "lock"
+LOCK_TIMEOUT = 2.0                   # seconds for another process to end
+STORE_VERSION = 1
 
 STORAGE_PATHS = "_hyperspace_/tracked_paths"         # a file of Storage
 
@@ -301,6 +306,16 @@ class RecordStore(Interface):
         shows how many, also when the file of the position is lost"""
 
     @abstractmethod
+    def newest(self, kind, select, sources, count, files):
+        """The newest "count" records of each of the newest sources, as a
+        list of (SOURCE, [Record, ...]).  The source with the newest record
+        is last, and records are oldest first, with no marks.
+
+        "select(source)" is True for a source to give, "sources" is how many
+        at most, and "files" is how many files to read, from the newest one.
+        Thus a source with few records can have fewer than the store has"""
+
+    @abstractmethod
     def update(self, kind, changes):
         """Give stored records a new value.  "changes" has a list of
         (NUMBER, VALUE).  VALUE is text, also for a record of bytes"""
@@ -313,6 +328,10 @@ class RecordStore(Interface):
     def flush(self, kind=None):
         """Write each record that waits.  True only if all of them are on the
         disk.  None is each kind"""
+
+    @abstractmethod
+    def waiting(self):
+        """How many records wait for flush()"""
 
     @abstractmethod
     def close(self):
@@ -400,6 +419,59 @@ class Host:
     def replace(self, pathname, pathname_new):
         os.replace(pathname, pathname_new)
 
+# Record form, section 2.1, "Lock and version".  The operating system releases
+# the lock when the process ends, also after a kill
+
+def lock_store(pathname=LOCK_NAME):
+    """Take the lock of the store in the current directory, and give its file
+    descriptor.  To close it releases the lock.  A ValueError if another
+    process has the lock, or if the store has a later version"""
+
+    file = os.open(pathname, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        deadline = time.monotonic() + LOCK_TIMEOUT
+        while True:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise ValueError(
+                        f'The store "{os.getcwd()}" is in use by another '
+                        "process") from None
+                time.sleep(0.05)
+        line = os.pread(file, 256, 0).split(b"\n")[0]
+        text = _read_text(line)
+        if text is None:                       # new, or an abrupt stop
+            os.ftruncate(file, 0)
+            os.pwrite(file, _close_line(f"(store {STORE_VERSION}"), 0)
+            Host().flush(file)
+        else:
+            _, values = parse(f"{text})")
+            if values != [str(STORE_VERSION)]:
+                raise ValueError(f'The store "{os.getcwd()}" has the version '
+                    f"{' '.join(map(str, values))}, and this program can "
+                    f"use version {STORE_VERSION}")
+        return file
+    except BaseException:
+        os.close(file)
+        raise
+
+def is_store_locked(pathname=LOCK_NAME):
+    """True if a process has the lock.  Nothing is written"""
+
+    try:
+        file = os.open(pathname, os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(file)
+
 def _check_name(use, name):
     """A name from the bus is data in a line, and never a file name"""
 
@@ -461,6 +533,9 @@ class RecordStoreFileImpl(RecordStore):
     def list(self, kind, sources=None, count=None, after=None):
         return self._sequence(kind).list(sources, count, after)
 
+    def newest(self, kind, select, sources, count, files):
+        return self._sequence(kind).newest(select, sources, count, files)
+
     def update(self, kind, changes):
         raise NotImplementedError("RecordStoreFileImpl.update(): Epic E6")
 
@@ -473,6 +548,10 @@ class RecordStoreFileImpl(RecordStore):
         sequences = [self._sequence(kind)] if kind  \
             else self._sequences.values()
         return all([sequence.flush() for sequence in sequences])
+
+    def waiting(self):
+        return sum(len(sequence._pending)
+                   for sequence in self._sequences.values())
 
     def close(self):
         if self._read_only:
@@ -1265,6 +1344,47 @@ class _Sequence:
         return _newest(records, count) if after is None  \
             else _oldest(records, count)
 
+    def newest(self, select, sources, count, files):
+        if self._read_only:
+            self._load()
+        found = {}                             # source: {number: Record}
+        for file in self._files[::-1][:files]:
+            contents = self._active  \
+                if self._active and self._active.file == file  \
+                else self._index_of(file)
+            order = sorted(((offsets[-1], source)
+                for source, offsets in contents.offsets.items()
+                if source is not None and offsets), reverse=True)
+            for _, source in order:
+                if source not in found and len(found) < sources and  \
+                    select(source):
+                    found[source] = {}
+            for source, records in found.items():
+                self._newest_in(
+                    file, source, contents.offsets.get(source), count, records)
+            if len(found) == sources and  \
+                all(len(records) >= count for records in found.values()):
+                break
+        result = [(source, [self._apply_changes(records[number])
+                            for number in sorted(records)[-count:]])
+                  for source, records in found.items() if records]
+        return sorted(result, key=lambda item: item[1][-1].number)
+
+    def _newest_in(self, file, source, offsets, count, records):
+        """Add the newest records of the source in this file"""
+
+        while offsets and len(records) < count:
+            need = count - len(records)        # some of them can be marks
+            pieces = self._pieces_at(file, offsets[-need:])
+            offsets = offsets[:-need]
+            for offset, piece in reversed(pieces):
+                line = _read_piece(piece)
+                if line and line.word != "mark" and  \
+                    _source_of(line) == source and  \
+                    offset < self._failed.get(file, offset + 1):
+                    records.setdefault(line.number,
+                        _record_of(line, (file, offset, line.number)))
+
     def _apply_changes(self, record):
         """A redact is final: an update has no effect, whatever its number"""
 
@@ -1510,6 +1630,18 @@ def _add_to_report(report, contents):
         report["sources"][source] = (entry[0] + count,
             min(entry[1], first_at), max(entry[2], last_at))
 
+def _record_of(line, position):
+    """The Record of a line that has a source"""
+
+    source = _source_of(line)
+    if line.word == "mark":
+        return Record(line.number, line.at, source, None, None, FLAG_ENDED,
+            position)
+    key = line.values[1] if len(line.values) == 3 else None
+    flag = {"binary": FLAG_BINARY, "redact": FLAG_REDACTED}.get(line.word)
+    return Record(line.number, line.at, source, key, line.values[-1], flag,
+        position)
+
 def _read_piece(piece):
     return read_line(piece[:-1]) if piece.endswith(b"\n") else None
 
@@ -1581,13 +1713,7 @@ class _View:
         if source is None or  \
             self.sources is not None and source not in self.sources:
             return None
-        if line.word == "mark":
-            return Record(line.number, line.at, source, None, None,
-                FLAG_ENDED, position)
-        key = line.values[1] if len(line.values) == 3 else None
-        flag = {"binary": FLAG_BINARY, "redact": FLAG_REDACTED}.get(line.word)
-        return Record(line.number, line.at, source, key, line.values[-1],
-            flag, position)
+        return _record_of(line, position)
 
     def need(self):
         return None if self.count is None  \
